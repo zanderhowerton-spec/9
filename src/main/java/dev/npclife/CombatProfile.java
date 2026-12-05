@@ -51,10 +51,11 @@ final class CombatProfile {
         p.patienceTicks = patience * 20;
         p.utility *= 0.6 + 0.4 * p.skill;                      // better players use utility more reliably
         p.healAt += (p.skill - 0.5) * 0.06;
+        if (p.skill >= 0.75) p.healAt = Math.max(p.healAt, 0.55);   // high tiers heal around 6 hearts, before it gets dangerous
         if (p.elite) {                                              // APEX: the best player you can make
             p.reactionTicks = 2; p.thinkTicks = 2; p.aimSpeed = 70; p.aimNoise = 0; p.mistake = 0; p.fuzz = 0; p.moveScale = 1.05;
             p.pearlAff = 1.2; p.windAff = 1.2; p.webAff = 1.2; p.potAff = 1.2; p.iceAff = 1.2; p.pathBias = 0;
-            p.utility = 1.0; p.healAt = 0.5; p.retreatAt = 0.22; p.shieldUse = 0.9; p.chaseLimit = 150; p.confidenceBase = 0.9;
+            p.utility = 1.0; p.healAt = 0.6; p.retreatAt = 0.22; p.shieldUse = 0.9; p.chaseLimit = 150; p.confidenceBase = 0.9;
             p.aggression = Math.max(p.aggression, 0.8);
         }
         return p;

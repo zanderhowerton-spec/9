@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.8.1.jar
+    mvn package            # -> target/NPCLife-0.9.0.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.8.1.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.0.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,22 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.0 - high-tier PvP (skill 75+, everything for apex)
+Based on how HT1/HT2 players (MCTiers / PvPTiers: Sword, Axe, NethPot, SMP) fight:
+* Hit selecting: at the edge of reach, with the opponent's weapon charged, they let the opponent swing first, then hit back.
+* Punish crit (p-crit): after being hit, the knockback lifts them - they crit on the way down. Jump-reset crits follow from it.
+* No-KB crit: after landing a crit they keep walking into the opponent for the follow-up instead of backing off.
+* Crit deflection: answer an incoming crit with an immediate sprint hit (instead of jump-resetting it).
+* Shield reading: they expect a shield after landing a 2-hit combo and when the opponent's shield disable is about to run out, and have the axe ready;
+  axe -> sword stun: after the axe disables a shield they swap straight back to the sword and hit again. They block after taking a 2-hit combo themselves,
+  but never against an axe.
+* Healing discipline: heal around 6 hearts, only when the opponent can't hit back (far enough - a splash potion needs less gap than a gapple -, healing,
+  webbed or shield-disabled); close with the weapon ready, they sprint-hit once to knock the opponent away first. No wasted Instant Health II on a scratch.
+  Splash potions are thrown where they will be while moving.
+* Aggro: an opponent who is eating, drinking or potting gets punished immediately. After their own totem pop, high tiers aggro (Regeneration II + Absorption)
+  unless they are low on food too. Toteming: experts re-equip a totem within a few ticks, apex in 1-3.
+* Refilling: with mending armor damaged and nobody on them for 4 s, they throw bottles o' enchanting at their feet (repairs directly if the XP misses the NPC).
 
 ## New in 0.8.x
 * Crowds: `/npcx army speech 30 spread=sparse|normal|dense|<blocks>` walks the crowd out into spread-out spots in front of you before it cheers;

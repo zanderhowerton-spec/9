@@ -10,6 +10,9 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.ThrownPotion;
 import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -22,6 +25,27 @@ import java.util.UUID;
 final class CombatListener implements Listener {
     /** Last arm swing of real players (tick), so NPCs can react to an incoming hit. */
     static final Map<UUID, Long> lastSwing = new HashMap<>();
+    /** Last splash-potion throw of real players (tick): NPCs punish an opponent who is potting. */
+    static final Map<UUID, Long> lastPot = new HashMap<>();
+
+    @EventHandler
+    public void onPot(ProjectileLaunchEvent e) {
+        if (e.getEntity() instanceof ThrownPotion tp && tp.getShooter() instanceof Player p && !Combat.isNpc(p))
+            lastPot.put(p.getUniqueId(), NPCLifePlugin.get().brains().now());
+    }
+
+    private static java.lang.reflect.Method critM;
+    private static boolean critLooked;
+
+    /** Was this hit a critical hit? Paper's EntityDamageByEntityEvent#isCritical when present, otherwise judged from the attacker's fall. */
+    static boolean critical(EntityDamageByEntityEvent e, Entity attacker) {
+        if (!critLooked) {
+            critLooked = true;
+            try { critM = EntityDamageByEntityEvent.class.getMethod("isCritical"); } catch (Throwable ex) { critM = null; }
+        }
+        try { if (critM != null) return (Boolean) critM.invoke(e); } catch (Throwable ex) { critM = null; }
+        return attacker instanceof Player p && !p.isOnGround() && p.getFallDistance() > 0f && !p.isSprinting() && !p.isInWater();
+    }
 
     @EventHandler
     public void onSwing(PlayerAnimationEvent e) {
@@ -30,7 +54,7 @@ final class CombatListener implements Listener {
     }
 
     @EventHandler
-    public void onQuit(PlayerQuitEvent e) { lastSwing.remove(e.getPlayer().getUniqueId()); }
+    public void onQuit(PlayerQuitEvent e) { lastSwing.remove(e.getPlayer().getUniqueId()); lastPot.remove(e.getPlayer().getUniqueId()); }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent e) {
@@ -47,7 +71,7 @@ final class CombatListener implements Listener {
         Combat victim = Combat.of(e.getEntity());
         if (victim != null) {
             if (victim.shieldAbsorbs(damager, e)) { e.setCancelled(true); return; }
-            victim.onHurt(damager, e.getFinalDamage());
+            victim.onHurt(damager, e.getFinalDamage(), e.getDamager() == damager && critical(e, damager));
         }
         if (attacker != null && e.getEntity() == attacker.target) attacker.onDealt(e.getFinalDamage());
     }

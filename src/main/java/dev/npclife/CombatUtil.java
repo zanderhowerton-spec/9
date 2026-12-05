@@ -19,6 +19,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.ThrownPotion;
+import org.bukkit.entity.ThrownExpBottle;
 import org.bukkit.entity.WindCharge;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
@@ -167,7 +168,7 @@ final class CombatUtil {
         double frac = hpFrac(), missing = c.me.getMaxHealth() - c.me.getHealth();
         if (c.prof.has(0.6)) {
             if (egap >= 0 && (frac < 0.3 || alliesNear() == 0 && frac < 0.4)) return egap;
-            if (pot >= 0 && missing >= 4) return pot;
+            if (pot >= 0 && missing >= Math.max(4, healValue(inv.getItem(pot)) * 0.75)) return pot;   // pot conservation: never waste an Instant Health II on a scratch
             if (gap >= 0) return gap;
             if (egap >= 0 && frac < 0.4) return egap;
             return pot;
@@ -177,6 +178,11 @@ final class CombatUtil {
     }
 
     boolean hasHealing() { return healSlot() >= 0; }
+
+    boolean nextHealIsSplash() {
+        int s = healSlot();
+        return s >= 0 && inv().getItem(s) != null && inv().getItem(s).getType() == Material.SPLASH_POTION;
+    }
 
     boolean healSafe(double dist) { return !(dist < 3.2 && c.now - c.lastHurtTick < 8); }
 
@@ -215,7 +221,7 @@ final class CombatUtil {
         healEnd = c.now + 40;
         final int heldSlot = healHeldSlot;
         final ItemStack potion = healItem.clone();
-        final Vector floor = p.getLocation().toVector().add(new Vector(0, -0.8, 0));
+        final Vector floor = p.getLocation().toVector().add(new Vector(0, -0.8, 0)).add(p.getVelocity().clone().setY(0).multiply(c.prof.has(0.6) ? 6 : 2));   // pros throw where they will be while moving
         later(Math.max(1, healStart - c.now), () -> aimThen(floor, 18, () -> {
             if (!p.isValid()) return;
             double j = 0.06;
@@ -324,7 +330,7 @@ final class CombatUtil {
         lastOffhandSwap = now;
         if (c.rng.nextDouble() < c.prof.mistake * 0.5) return;                    // forgot / got it wrong this time, tries again later
         if (want != Material.SHIELD) c.lowerShield();
-        later(c.prof.reactionTicks + c.rng.nextInt(8), () -> {            // swapping takes a human moment, never instant
+        later(c.prof.elite ? 1 + c.rng.nextInt(3) : c.prof.has(0.75) ? 2 + c.rng.nextInt(4) : c.prof.reactionTicks + c.rng.nextInt(8), () -> {   // swapping takes a moment; top players re-totem almost instantly
             if (!c.me.isValid()) return;
             PlayerInventory i2 = c.me.getInventory();
             ItemStack a = i2.getItem(slot);
@@ -1050,7 +1056,9 @@ final class CombatUtil {
                 return;
             }
         }
-        // 2) golden apples until health is full, once it hasn't been hit for 4 s
+        // 2) XP bottles to mend damaged armor while nobody is on it (high tiers refill between engagements)
+        if (now >= consumeCd && now - c.lastHurtTick >= 80 && (c.target == null || !c.visible || Combat.dist(p, c.target) >= 12) && mend()) return;
+        // 3) golden apples until health is full, once it hasn't been hit for 4 s
         if (now < consumeCd || now - c.lastHurtTick < 80) return;
         if (c.target != null && c.visible && Combat.dist(p, c.target) < 10) return;
         int gap = Gear.findSlot(inv, Material.GOLDEN_APPLE);
@@ -1059,6 +1067,63 @@ final class CombatUtil {
         boolean preAbsorb = c.prof.has(0.7) && c.target != null && p.getAbsorptionAmount() <= 0.1 && Gear.count(inv, Material.GOLDEN_APPLE) >= 2;   // pros top up absorption before a fight
         boolean waste = !hurt && c.rng.nextDouble() < c.prof.mistake * 0.01;     // beginners occasionally waste one
         if (hurt || preAbsorb || waste) { startConsume(gap); consumeCd = healEnd + 40 + c.rng.nextInt(40); }
+    }
+
+    // ------------------------------------------------------------------ XP bottles (mending)
+    private static Enchantment mendingEnch() { return Enchantment.getByKey(NamespacedKey.minecraft("mending")); }
+
+    private int armorDamage() {
+        Enchantment m = mendingEnch();
+        int total = 0;
+        for (ItemStack it : c.me.getInventory().getArmorContents())
+            if (!Gear.isAir(it) && m != null && it.getEnchantmentLevel(m) > 0 && it.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable dm) total += dm.getDamage();
+        return total;
+    }
+
+    private boolean armorNeedsMending() {
+        Enchantment m = mendingEnch();
+        for (ItemStack it : c.me.getInventory().getArmorContents()) {
+            if (Gear.isAir(it) || m == null || it.getEnchantmentLevel(m) <= 0 || !(it.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable dm)) continue;
+            int max = it.getType().getMaxDurability();
+            if (max > 0 && dm.getDamage() > max * 0.25) return true;
+        }
+        return false;
+    }
+
+    /** Throws one bottle o' enchanting at its feet (looks down, swings, sound). If the XP doesn't reach the NPC, repairs the armor directly. */
+    private boolean mend() {
+        if (!c.prof.has(0.4) || !armorNeedsMending()) return false;
+        PlayerInventory inv = inv();
+        int slot = Gear.findSlot(inv, Material.EXPERIENCE_BOTTLE);
+        if (slot < 0) return false;
+        Gear.hold(inv, slot);
+        c.itemSwapUntil = c.now + 10;
+        final Player p = c.me;
+        final int before = armorDamage();
+        final Vector floor = p.getLocation().toVector().add(new Vector(0, -0.8, 0));
+        consumeCd = c.now + (c.prof.has(0.75) ? 3 : 6) + c.rng.nextInt(3);     // bottle after bottle, faster for pros
+        aimThen(floor, 10, () -> {
+            if (!p.isValid()) return;
+            p.launchProjectile(ThrownExpBottle.class, new Vector((c.rng.nextDouble() - 0.5) * 0.05, -0.7, (c.rng.nextDouble() - 0.5) * 0.05));
+            Gear.consumeMaterial(p.getInventory(), Material.EXPERIENCE_BOTTLE);
+            p.swingMainHand();
+            p.getWorld().playSound(p.getLocation(), "entity.experience_bottle.throw", SoundCategory.PLAYERS, 0.5f, 0.9f + c.rng.nextFloat() * 0.2f);
+            later(15, () -> {
+                if (!p.isValid() || armorDamage() < before) return;            // vanilla mending already repaired it
+                int points = 14;                                               // ~7 XP per bottle, 2 durability per XP point
+                Enchantment m = mendingEnch();
+                for (ItemStack it : p.getInventory().getArmorContents()) {
+                    if (points <= 0 || Gear.isAir(it) || m == null || it.getEnchantmentLevel(m) <= 0 || !(it.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable dm)) continue;
+                    int fix = Math.min(points, dm.getDamage());
+                    dm.setDamage(dm.getDamage() - fix);
+                    it.setItemMeta(dm);
+                    points -= fix;
+                }
+                p.getInventory().setArmorContents(p.getInventory().getArmorContents());
+            });
+        });
+        if (c.target == null || !armorNeedsMending()) c.restoreWeaponLater(12);
+        return true;
     }
 
     // ------------------------------------------------------------------ swimming: breath meter, respiration, when to surface

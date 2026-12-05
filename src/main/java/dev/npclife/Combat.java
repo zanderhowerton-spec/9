@@ -77,6 +77,10 @@ final class Combat {
     private int velFails;
     private Vector moveCheckPos;
     private long hazardAt, lastPathTick = -100, hopPrevAt;
+    // high-tier play: punish crits, crit deflection, no-KB crits, aggro windows, shield reading
+    private long pcritUntil, deflectUntil, noKbUntil, aggroUntil, lastHitTaken, targetShieldBackAt;
+    private int hitsTaken;
+    private boolean sprintResetFirst;
     private long sprintGroundSince = -1;
     private boolean chargeJump, movedFast;
     private Vector hopPrev;
@@ -200,6 +204,9 @@ final class Combat {
         } else if (!airborne(target)) { airEpisode = false; airGuard = false; }
 
         boolean healingNow = util.healing();
+        boolean tHealing = targetHealing();
+        // AGGRO: an opponent who is eating / drinking / potting can't fight back - pros punish it immediately
+        if (tHealing && prof.has(0.5) && frac > 0.35 && !healingNow && dist < 14) aggroUntil = now + 25 + (prof.elite ? 10 : 0);
         boolean tWater = target.isInWater();
         if (!tWater || me.isInWater()) { shoreHold = false; shoreTired = false; }
         else if (prof.has(0.6) && !healingNow && !shoreTired) {         // target in the water, we are on land: no crits, hard-to-hit swimmer, slow water - pros stay on the shore
@@ -209,9 +216,15 @@ final class Combat {
         boolean losing = confidence < 0.28 || (frac < 0.4 && tFrac > frac + 0.25);
         State next;
         if (healingNow && util.healSafe(dist)) next = State.HEAL;
-        else if (frac <= prof.healAt && util.hasHealing() && !healingNow)
-            next = (dist >= cfg("heal-safe-distance", 6.5) || disabled || trapped || rng.nextDouble() < prof.mistake * 0.5) ? State.HEAL : State.RETREAT;   // beginners sometimes panic-eat in melee   // create space first
-        else if ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil)
+        else if (frac <= prof.healAt && util.hasHealing() && !healingNow && !(now < aggroUntil && frac > 0.3)) {
+            // High tiers only heal when the opponent can't hit them back: far enough away, busy healing, stuck, or shield-disabled.
+            // A splash potion is instant, so a smaller gap is enough for it. Close and the weapon is ready: one sprint hit to knock them away first.
+            double safe = prof.has(0.7) && util.nextHealIsSplash() ? 4.2 : cfg("heal-safe-distance", 6.5);
+            boolean safeNow = dist >= safe || disabled || trapped || tHealing;
+            if (!safeNow && prof.has(0.7) && now >= nextAttack && dist < 3.4 && frac > 0.2) { sprintResetFirst = true; next = State.ENGAGE; }
+            else next = (safeNow || rng.nextDouble() < prof.mistake * 0.5) ? State.HEAL : State.RETREAT;   // beginners sometimes panic-eat in melee
+        }   // beginners sometimes panic-eat in melee   // create space first
+        else if (now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil))
             next = State.RETREAT;
         else if (shoreHold && dist < 30) next = State.HOLD;
         else if (airGuard && tHigh) next = State.HOLD;
@@ -405,7 +418,12 @@ final class Combat {
         boolean arrows = Gear.count(inv, Weapons::isArrow) > 0;
         int bow = Gear.findSlot(inv, Material.BOW);
         int axe = Weapons.bestSlot(inv, Weapons.Kind.AXE), sword = Weapons.bestSlot(inv, Weapons.Kind.SWORD), spear = Weapons.bestSlot(inv, Weapons.Kind.SPEAR);
-        boolean shieldBreak = prof.has(0.25) && blocking(target) && !shieldDisabled(target) && axe >= 0 && rng.nextDouble() < (0.35 + prof.skill * 0.5) * (1 - prof.mistake);
+        boolean tShield = target instanceof LivingEntity tle && tle.getEquipment() != null && tle.getEquipment().getItemInOffHand().getType() == Material.SHIELD;
+        // high tiers read shields: most players block after taking a 2-hit combo, and many re-raise the shield the moment its disable runs out
+        boolean expectShield = prof.has(0.7) && tShield && !shieldDisabled(target) && axe >= 0
+                && (combo >= 2 || (targetShieldBackAt > 0 && Math.abs(now - targetShieldBackAt) < 12));
+        boolean shieldBreak = axe >= 0 && ((prof.has(0.25) && blocking(target) && !shieldDisabled(target)
+                && rng.nextDouble() < (prof.has(0.7) ? 0.97 : (0.35 + prof.skill * 0.5) * (1 - prof.mistake))) || expectShield);
         Weapons.Kind want;
         if (bow >= 0 && arrows && dist > cfg("bow-min-distance", 9) && visible && state != State.RETREAT) want = Weapons.Kind.BOW;
         else if (shieldBreak || (cur == Weapons.Kind.AXE && blocking(target) && !shieldDisabled(target))) want = Weapons.Kind.AXE;
@@ -464,6 +482,8 @@ final class Combat {
                     && !me.isInWater() && !target.isInWater()                                  // no crits in water
                     && (webbed || now < critBoostUntil || rng.nextDouble() < (prof.elite ? 1.0 : prof.has(0.75) ? 0.85 : 0.35));
         }
+        if (now < pcritUntil && !me.isOnGround() && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
+        if (now < deflectUntil) { critPlan = false; critPlanFor = nextAttack; }                 // crit deflection: answer with a sprint hit, no jump
         boolean ready = now >= nextAttack;
         if (critPlan && grounded() && now >= nextAttack - 7 && now < nextAttack - 2 && hopFor != nextAttack) { hopFor = nextAttack; hop(); }
         boolean early = !prof.elite && !ready && now >= nextAttack - 4 && rng.nextDouble() < (1 - prof.skill) * 0.10;     // impatient swing: weak hit
@@ -472,12 +492,16 @@ final class Combat {
             return;
         }
         // hit selecting: skilled players pounce right after the opponent swings (their weapon is recharging)
-        if (now < reactionUntil && !(prof.has(0.65) && enemySwungRecently())) return;
+        if (now < reactionUntil && !(prof.has(0.65) && enemySwungRecently()) && now >= deflectUntil) return;
+        // HIT SELECT: at the edge of reach and the opponent's weapon is charged, the best players let them swing first -
+        // the opponent's swing gives knockback/space, their weapon is then recharging and their crit chain is broken
+        if (ready && prof.has(0.85) && combo == 0 && now >= aggroUntil && now >= deflectUntil && !critPlan && d > reach - 0.6
+                && now < nextAttack + 8 && enemyWeaponReady() && !enemySwungRecently()) return;
         if (critPlan && ready) {
             boolean falling = !me.isOnGround() && (me.getFallDistance() > 0f || me.getVelocity().getY() < -0.03);
             if (!falling && now < nextAttack + 10) return;                                // wait (up to ~0.5 s) for the descent
         }
-        if (!tokenHeld && prof.aggression < 0.8 && d > 2.2) return;                       // wait for a turn instead of dogpiling
+        if (!tokenHeld && prof.aggression < 0.8 && d > 2.2 && now >= aggroUntil) return;                       // wait for a turn instead of dogpiling
         if (blocking(target) && k != Weapons.Kind.AXE && inShieldArc(target) && rng.nextDouble() > 0.12) return;   // don't waste hits on a shield
         if (rolledFor != nextAttack) {                                                    // one roll per swing: mistimed?
             rolledFor = nextAttack;
@@ -563,7 +587,23 @@ final class Combat {
         lastHitTick = now;
         combo++;
         confidence = clamp01(confidence + 0.025);
-        boolean holdCombo = prof.has(0.6) && combo >= 2;                            // in a combo: stay on them, keep the pressure
+        if (crit && prof.has(0.75)) noKbUntil = now + 8;                            // no-KB crit: keep walking into them for the follow-up
+        if (sprintResetFirst) { sprintResetFirst = false; backoffUntil = now + 10; }      // knocked them away: now back off and heal
+        if (Weapons.kind(held) == Weapons.Kind.AXE && prof.has(0.7) && blocking(target)) {
+            final Entity victim = target;                                           // axe -> sword "stun": shield is down, hit again right away with the sword
+            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> {
+                if (me == null || !me.isValid() || target != victim || !shieldDisabled(victim)) return;
+                targetShieldBackAt = now + 100;
+                int sw = Weapons.bestSlot(me.getInventory(), Weapons.Kind.SWORD);
+                if (sw < 0) return;
+                Gear.hold(me.getInventory(), sw);
+                lastSwitch = now;
+                itemSwapUntil = now;
+                nextAttack = Math.max(now, readyAt.getOrDefault(Weapons.Kind.SWORD, 0L));
+                critPlanFor = -1;
+            }, 1L);
+        }
+        boolean holdCombo = (prof.has(0.6) && combo >= 2) || now < noKbUntil || now < aggroUntil;   // in a combo / aggro: stay on them, keep the pressure
         if (prof.has(0.45) && !holdCombo && rng.nextDouble() < 0.35 + prof.skill * 0.4) backoffUntil = now + 3 + rng.nextInt(5);   // S-tap / knockback management
         if (prof.has(0.6) && rng.nextDouble() < 0.5) strafeDir = -strafeDir;       // left-right strafing after the hit
         if (prof.has(0.3) && !crit) wtapUntil = now + 2;                           // W-tap: release sprint for a moment to reset it
@@ -601,6 +641,30 @@ final class Combat {
             shieldReactAt = now + prof.reactionTicks;
             shieldReactHold = 12 + rng.nextInt(16);
         }
+    }
+
+    /** Is the opponent eating, drinking or potting right now? */
+    boolean targetHealing() {
+        if (target == null) return false;
+        Combat c = of(target);
+        if (c != null) return c.util.healing();
+        if (target instanceof Player p) {
+            if (now - CombatListener.lastPot.getOrDefault(p.getUniqueId(), -1000L) < 16) return true;
+            if (p.isHandRaised() && !p.isBlocking()) {
+                Material mm = p.getInventory().getItemInMainHand().getType(), om = p.getInventory().getItemInOffHand().getType();
+                return mm.isEdible() || mm == Material.POTION || om.isEdible() || om == Material.POTION;
+            }
+        }
+        return false;
+    }
+
+    /** Has the opponent's weapon recharged (it hasn't swung for a full sword cooldown)? */
+    private boolean enemyWeaponReady() {
+        long swung = -1000;
+        Combat c = of(target);
+        if (c != null) swung = c.lastSwing;
+        else if (target instanceof Player p) swung = CombatListener.lastSwing.getOrDefault(p.getUniqueId(), -1000L);
+        return now - swung >= 13;
     }
 
     private boolean enemySwungRecently() {
@@ -675,14 +739,30 @@ final class Combat {
     }
 
     // ------------------------------------------------------------------ events
-    void onHurt(Entity damager, double dmg) {
+    void onHurt(Entity damager, double dmg, boolean critHit) {
         long n = NPCLifePlugin.get().brains().now();
+        hitsTaken = n - lastHitTaken < 25 ? hitsTaken + 1 : 1;
+        lastHitTaken = n;
         lastHurtTick = n;
+        combo = 0;
         confidence = clamp01(confidence - Math.min(0.12, dmg * 0.015));
         if (damager == null || me == null) return;
         if (util.healing() && dist(me, damager) < 3.5) util.onHurtWhileHealing(dmg);
-        if (prof != null && prof.has(0.7) && me.isOnGround() && rng.nextDouble() < 0.5 + prof.skill * 0.4)       // jump reset
+        boolean deflect = prof != null && critHit && damager == target && prof.has(0.8) && rng.nextDouble() < (prof.elite ? 0.7 : 0.5);
+        if (deflect) {                                                          // crit deflection: sprint-hit right back instead of eating the next crit
+            deflectUntil = n + 7;
+            reactionUntil = n;
+            brain.setManualSprint(true);
+        } else if (prof != null && prof.has(0.7) && me.isOnGround() && rng.nextDouble() < 0.5 + prof.skill * 0.4)       // jump reset
             Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> { if (me != null && me.isValid()) hop(); }, 1L);
+        if (prof != null && !deflect && damager == target && prof.has(0.75)) pcritUntil = n + 14;   // punish crit: the knockback lifts us - crit on the way down
+        // most players block after taking a 2-hit combo - but not against an axe, which would just disable the shield
+        boolean axeHit = damager instanceof LivingEntity dl && dl.getEquipment() != null && Weapons.kind(dl.getEquipment().getItemInMainHand()) == Weapons.Kind.AXE;
+        if (prof != null && hitsTaken >= 2 && prof.has(0.5) && !axeHit && !shieldUp && shieldReactAt == 0 && n >= shieldNextAllowed
+                && Gear.offhandIs(me.getInventory(), Material.SHIELD) && !util.healing() && rng.nextDouble() < 0.4 + prof.shieldUse * 0.4) {
+            shieldReactAt = n + Math.max(1, prof.reactionTicks / 2);
+            shieldReactHold = 8 + rng.nextInt(10);
+        }
         String mt0 = t.team(), dt0 = NPCLifePlugin.get().teams().teamOf(damager);
         if (mt0 != null && dt0 != null && NPCLifePlugin.get().teams().areHostile(mt0, dt0)) NPCLifePlugin.get().brains().alertAllies(this, damager);
         if (cfgB("revenge", true) && damager != target) {
@@ -696,7 +776,10 @@ final class Combat {
     void onTotem() {
         lastPop = NPCLifePlugin.get().brains().now();
         confidence = clamp01(confidence - 0.3);
-        if (!"aggressive".equals(prof == null ? "" : prof.style)) retreatUntil = lastPop + 40 + rng.nextInt(80);   // cautious after a pop
+        // a pop gives Regeneration II + Absorption: high tiers turn it into aggro, but only if they aren't low on food too
+        boolean fed = me != null && (me.getFoodLevel() >= 17 || me.getSaturation() >= 4);
+        if (prof != null && prof.has(0.75) && fed && target != null) { aggroUntil = lastPop + 45 + rng.nextInt(20); retreatUntil = 0; }
+        else if (!"aggressive".equals(prof == null ? "" : prof.style)) retreatUntil = lastPop + 40 + rng.nextInt(80);   // cautious after a pop
         util.afterPop();
     }
 
@@ -844,6 +927,10 @@ final class Combat {
                     } else if (dist < pref - 0.55) fwd = -0.9;
                     else fwd = ready && prof.skill > 0.35 ? 0.35 : 0;
                     if (now < backoffUntil) fwd = -0.85;
+                    if ((now < noKbUntil || now < aggroUntil) && now >= backoffUntil) {   // no-KB crit / aggro: keep walking into them
+                        if (dist > 1.4) fwd = 1;
+                        if (now < aggroUntil && dist > pref + 0.8) sprint = true;
+                    }
                 } else {                                                      // waiting for a turn: circle at a distance
                     double ring = 8.5 + (brain.npc().getId() % 7) * 1.1;
                     if (dist > ring + 1.0) { fwd = 0.9; sprint = dist > ring + 3; }
