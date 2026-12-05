@@ -82,6 +82,10 @@ final class Combat {
     private int hitsTaken;
     private boolean sprintResetFirst, hsPlan;
     private long noSwapUntil, pendingSwingAt = -1;
+    // chasing: one decision per chase - pearl (exactly one) or run sprint-jumping
+    boolean chaseDecided, chasePearl, chasePearlUsed;
+    private double chaseDecidedAt;
+    long chargeUntil;
     private long nextGlanceBack, glanceBackUntil, hsFor = -1;
     private long sprintGroundSince = -1;
     private boolean chargeJump, movedFast;
@@ -233,6 +237,10 @@ final class Combat {
         else if (dist > 9) next = farDecision(dist, frac);
         else next = State.ENGAGE;
         if (target == null) return;                          // gave up inside farDecision
+        if (next == State.PURSUE) {
+            double runDist = cfg("pursuit-run-distance", 22);
+            if (!chaseDecided || (!chasePearl && !chasePearlUsed && chaseDecidedAt <= runDist && dist > runDist + 8)) decideChase(dist);
+        } else if (dist < 6) { chaseDecided = false; chasePearlUsed = false; }
         if (next != state) {
             log("STATE " + state + " -> " + next + " hp=" + fmt(frac * 20) + " target-hp=" + fmt(tFrac * 20) + " dist=" + fmt(dist)
                     + (next == State.HEAL ? " (heal)" : next == State.RETREAT ? " (retreat: healAt=" + fmt(prof.healAt) + " aggro=" + (now < aggroUntil) + ")" : ""));
@@ -312,6 +320,7 @@ final class Combat {
         if (best == null || best == target) return;
         if (target == null && !Los.sees(me, best) && best.getLocation().distance(here) > 14) return;
         target = best;
+        chaseDecided = false; chasePearlUsed = false;
         ringCount = 0;
         lastSeenTarget = now;
         lastKnown = best.getLocation().clone();
@@ -744,6 +753,7 @@ final class Combat {
         if (target != null && dist(me, target) < dist(me, v) * 0.7) return;     // already busy with something much closer
         alertUntil = n + 20 * 40;
         target = v;
+        chaseDecided = false; chasePearlUsed = false;
         ringCount = 0;
         lastSeenTarget = n;
         lastKnown = v.getLocation().clone();
@@ -862,7 +872,8 @@ final class Combat {
      * jump chain from a walk, and it re-checks after every landing.
      */
     private void sprintJumpTick(boolean sprintWanted, Navigator nav) {
-        if (now - lastPathTick > 40) chargeJump = rng.nextDouble() < clamp(0.45 + prof.aggression * 0.4 + (prof.has(0.3) ? 0.1 : 0), 0.3, 0.92);
+        if (state == State.PURSUE && prof.has(0.3)) chargeJump = true;           // not pearling (or pearl used): sprint-jump the whole way
+        else if (now - lastPathTick > 40) chargeJump = rng.nextDouble() < clamp(0.45 + prof.aggression * 0.4 + (prof.has(0.3) ? 0.1 : 0), 0.3, 0.92);
         lastPathTick = now;
         if (now >= hopPrevAt + 5) {                                             // how fast is it really moving?
             Vector cur = me.getLocation().toVector();
@@ -880,6 +891,30 @@ final class Combat {
         }
     }
 
+    /** Hard aggro: punishing a heal, pressing after its own totem pop, or under a charge order. */
+    boolean hardAggro() { return now < aggroUntil || now < chargeUntil; }
+
+    /**
+     * One decision per chase. Within pursuit-run-distance (~22 blocks) it just runs, sprint-jumping - unless it is hard-aggroing.
+     * Further, or hard-aggroing: it decides (distance, its own pearl habit) whether to pearl; if it does, it throws exactly ONE pearl this chase.
+     */
+    private void decideChase(double dist) {
+        chaseDecided = true;
+        chaseDecidedAt = dist;
+        boolean hard = hardAggro();
+        double runDist = cfg("pursuit-run-distance", 22);
+        boolean hasPearl = prof.has(0.35) && Gear.count(me.getInventory(), Material.ENDER_PEARL) > 0;
+        if (!hasPearl || (dist <= runDist && !hard)) chasePearl = false;
+        else chasePearl = rng.nextDouble() < clamp(0.3 + prof.pearlAff * 0.35 + (hard ? 0.25 : 0) + (dist > 40 ? 0.2 : 0), 0.1, 0.95);
+        log("CHASE dist=" + fmt(dist) + (hard ? " hard-aggro" : "") + " -> " + (chasePearl ? "pearl once" : "run (sprint-jump)"));
+    }
+
+    /** May it throw the one chase pearl right now? */
+    boolean chasePearlReady(double dist) {
+        if (state != State.PURSUE || !chaseDecided || !chasePearl || chasePearlUsed) return false;
+        return dist >= (hardAggro() ? 8 : cfg("pursuit-run-distance", 22));
+    }
+
     /** Order: charge at this enemy (an army-wide /npcx army charge). Most NPCs sprint-jump on the way. */
     void chargeAt(Entity v) {
         if (prof == null || me == null || v == null || !v.isValid()) return;
@@ -890,6 +925,7 @@ final class Combat {
         alertTarget(v);
         alertUntil = n + 20 * 90;
         chargeJump = rng.nextDouble() < 0.7 + prof.aggression * 0.2;
+        chargeUntil = n + 20 * 30;                                              // a charge order counts as hard aggro
         lastPathTick = n;
     }
 
@@ -904,7 +940,7 @@ final class Combat {
         boolean guard = airGuard && state == State.HOLD;
         String mode = cfgS("move-mode", "hybrid");
         if (!guard && (state == State.PURSUE || (state == State.ENGAGE && far))) {
-            pathTo(visible || lastKnown == null ? tl : lastKnown, dist > 10, true);
+            pathTo(visible || lastKnown == null ? tl : lastKnown, dist > 10 || (state == State.PURSUE && dist > 4), true);
             return;
         }
         if (state == State.RETREAT && dist > 7) {

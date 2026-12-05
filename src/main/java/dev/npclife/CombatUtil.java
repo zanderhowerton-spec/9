@@ -713,29 +713,27 @@ final class CombatUtil {
         return null;
     }
 
+    /** Chase pearl: only if this chase decided to pearl, only ONE per chase, never at short range unless hard-aggroing. */
     private void tryPearl(double dist, double frac) {
         long now = c.now;
         PlayerInventory inv = inv();
-        if (now < pearlCd || c.target == null || !c.prof.has(0.35) || c.me.getCooldown(Material.ENDER_PEARL) > 0 || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return;
-        double hp = c.me.getHealth(), u = c.prof.utility * (0.5 + 0.5 * c.prof.skill), dmg = Combat.cfg("pearl-damage", 5);
-        if (c.state == Combat.State.PURSUE && dist > Combat.cfg("pearl-min-distance", 30) && dist < 90 && c.targetMovingAway()
-                && hp > dmg + 4 && c.rng.nextDouble() < Math.min(0.9, u * 0.5 * c.prof.pearlAff + 0.15)) {                                      // keep up the pressure on someone running away
-            Location spot = landingNear(c.target.getLocation());
-            if (spot != null) throwPearl(spot);
-        } else if (false) {   // pearl out of trouble
-            Location spot = escapeSpot();
-            if (spot != null) throwPearl(spot);
-        }
+        if (now < pearlCd || c.target == null || c.me.getCooldown(Material.ENDER_PEARL) > 0 || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return;
+        if (!c.chasePearlReady(dist) || dist > 90 || c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 3) return;
+        Location spot = landingNear(c.target.getLocation());
+        if (spot == null) return;
+        c.chasePearlUsed = true;
+        throwPearl(spot);
     }
 
+    /** Unreachable target while chasing: the same single chase pearl (if this chase decided to pearl), otherwise it bridges / walks. */
     private boolean tryPearlTo(Location goal) {
         long now = c.now;
         PlayerInventory inv = inv();
-        if (now < pearlCd || !c.prof.has(0.35) || c.state != Combat.State.PURSUE || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return false;
-        double u = c.prof.utility * (0.5 + 0.5 * c.prof.skill);
-        if (c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 4 || c.rng.nextDouble() >= Math.min(0.9, u * 0.6 * c.prof.pearlAff)) return false;
+        if (now < pearlCd || Gear.findSlot(inv, Material.ENDER_PEARL) < 0 || c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 3) return false;
+        if (c.state != Combat.State.PURSUE || !c.chaseDecided || !c.chasePearl || c.chasePearlUsed) return false;
         Location spot = landingNear(goal);
         if (spot == null) return false;
+        c.chasePearlUsed = true;
         throwPearl(spot);
         return true;
     }
