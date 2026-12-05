@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.3.jar
+    mvn package            # -> target/NPCLife-0.9.4.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.3.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.4.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,16 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.4 - fixes from the first fight log
+* No more axe/sword double hits 2-3 ticks apart. Vanilla resets the attack cooldown when the held item changes, so every swap now costs a full cooldown -
+  the old swapping made almost every hit uncharged (low damage). The axe is only pulled out for a raised shield.
+* Never ignores someone who is hitting it: getting hit clears "gave up on you", and with no target it fights back at once. It no longer drops the target
+  after pearling away to heal.
+* De-aggro order: gap first (pearl / wind / lunge), then eat - never eats while a throw is underway or throws while eating. If it can make a gap it does so
+  immediately instead of going in for one more hit.
+* No shield raise when its own weapon is charged and the opponent is in reach (it hits instead).
+* Never eats or mends with an enemy within 8 blocks, even without a target.
 
 ## New in 0.9.3
 * No "stun" (shield double-click): after an axe hits a raised shield, the next hit waits for a normal cooldown and no swap-hit happens for 0.5 s.

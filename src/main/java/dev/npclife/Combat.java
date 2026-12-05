@@ -223,7 +223,7 @@ final class Combat {
             // A splash potion is instant, so a smaller gap is enough for it. Close and the weapon is ready: one sprint hit to knock them away first.
             double safe = prof.has(0.7) && util.nextHealIsSplash() ? 4.2 : cfg("heal-safe-distance", 6.5);
             boolean safeNow = dist >= safe || disabled || trapped || tHealing;
-            if (!safeNow && prof.has(0.7) && now >= nextAttack && dist < 3.4 && frac > 0.2) { sprintResetFirst = true; next = State.ENGAGE; }
+            if (!safeNow && prof.has(0.7) && !util.canGap() && now >= nextAttack && dist < 3.4 && frac > 0.2) { sprintResetFirst = true; next = State.ENGAGE; }
             else next = (safeNow || rng.nextDouble() < prof.mistake * 0.5) ? State.HEAL : State.RETREAT;   // beginners sometimes panic-eat in melee
         }   // beginners sometimes panic-eat in melee   // create space first
         else if (now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil))
@@ -277,7 +277,8 @@ final class Combat {
         if (target instanceof Player pl && !isNpc(pl) && !pl.isOnline()) { dropTarget(); return; }
         if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target); }
         if (visible) { lastSeenTarget = now; lastKnown = target.getLocation().clone(); }
-        if ((dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil) giveUp();
+        if ((dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil
+                && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100) giveUp();   // never drop a fight it just disengaged from
     }
 
     private void pickTarget() {
@@ -289,7 +290,7 @@ final class Combat {
         double bestScore = Double.MAX_VALUE;
         for (Entity c : NPCLifePlugin.get().brains().pool()) {
             if (c == me || !c.isValid() || c.isDead() || c.getWorld() != me.getWorld()) continue;
-            if (c == avoid && now < avoidUntil) continue;
+            if (c == avoid && now < avoidUntil && !(c == revenge && now < revengeUntil)) continue;
             String ct = tm.teamOf(c);
             boolean hostile = myTeam != null && ct != null && tm.areHostile(myTeam, ct);
             if (!hostile && c == revenge && now < revengeUntil && !(myTeam != null && myTeam.equalsIgnoreCase(ct))) hostile = true;
@@ -433,7 +434,7 @@ final class Combat {
         boolean expectShield = prof.has(0.7) && tShield && !shieldDisabled(target) && axe >= 0
                 && (combo >= 2 || (targetShieldBackAt > 0 && Math.abs(now - targetShieldBackAt) < 12));
         boolean shieldBreak = axe >= 0 && ((prof.has(0.25) && blocking(target) && !shieldDisabled(target)
-                && rng.nextDouble() < (prof.has(0.7) ? 0.97 : (0.35 + prof.skill * 0.5) * (1 - prof.mistake))) || expectShield);
+                && rng.nextDouble() < (prof.has(0.7) ? 0.97 : (0.35 + prof.skill * 0.5) * (1 - prof.mistake))));   // axe only for a RAISED shield
         Weapons.Kind want;
         if (bow >= 0 && arrows && dist > cfg("bow-min-distance", 9) && visible && state != State.RETREAT) want = Weapons.Kind.BOW;
         else if (shieldBreak || (cur == Weapons.Kind.AXE && blocking(target) && !shieldDisabled(target))) want = Weapons.Kind.AXE;
@@ -448,6 +449,7 @@ final class Combat {
         if (slot < 0) return;
         Gear.hold(inv, slot);
         lastSwitch = now;
+        nextAttack = Math.max(nextAttack, now + Weapons.cooldownTicks(inv.getItemInMainHand()));   // vanilla: switching items resets the attack cooldown
         itemSwapUntil = now + 3 + prof.reactionTicks / 3 + rng.nextInt(4);
     }
 
@@ -500,7 +502,6 @@ final class Combat {
         if (critPlan && grounded() && now >= nextAttack - 7 && now < nextAttack - 2 && hopFor != nextAttack) { hopFor = nextAttack; hop(); }
         boolean early = !prof.elite && !ready && now >= nextAttack - 4 && rng.nextDouble() < (1 - prof.skill) * 0.10;     // impatient swing: weak hit
         if (!ready && !early) {
-            if (prof.has(0.7) && now < nextAttack - 3 && now >= noSwapUntil) cooldownSwap(k);   // pros: lunge swap - hit with whatever is already charged
             return;
         }
         // hit selecting: skilled players pounce right after the opponent swings (their weapon is recharging)
@@ -654,7 +655,8 @@ final class Combat {
             }
         }
         prevTargetAir = air;
-        if (!shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && dist < Weapons.reach(Weapons.Kind.SWORD, cfg("reach", 3.0)) + 1.5 && enemySwungRecently()) {
+        if (!shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && dist < Weapons.reach(Weapons.Kind.SWORD, cfg("reach", 3.0)) + 1.5 && enemySwungRecently()
+                && !(now >= nextAttack - 2 && dist < 3.2)) {
             if (rng.nextDouble() < prof.shieldUse * 0.55 * (0.5 + prof.skill)) {
                 shieldReactAt = now + prof.reactionTicks / 2 + rng.nextInt(3);
                 shieldReactHold = 8 + rng.nextInt(14);
@@ -783,16 +785,24 @@ final class Combat {
         if (prof != null && !deflect && damager == target && prof.has(0.75)) pcritUntil = n + 14;   // punish crit: the knockback lifts us - crit on the way down
         // most players block after taking a 2-hit combo - but not against an axe, which would just disable the shield
         boolean axeHit = damager instanceof LivingEntity dl && dl.getEquipment() != null && Weapons.kind(dl.getEquipment().getItemInMainHand()) == Weapons.Kind.AXE;
-        if (prof != null && hitsTaken >= 2 && prof.has(0.5) && !axeHit && !shieldUp && shieldReactAt == 0 && n >= shieldNextAllowed
+        if (prof != null && hitsTaken >= 2 && prof.has(0.5) && !axeHit && !shieldUp && shieldReactAt == 0 && n >= shieldNextAllowed && n < nextAttack - 4
                 && Gear.offhandIs(me.getInventory(), Material.SHIELD) && !util.healing() && rng.nextDouble() < 0.4 + prof.shieldUse * 0.4) {
             shieldReactAt = n + Math.max(1, prof.reactionTicks / 2);
             shieldReactHold = 8 + rng.nextInt(10);
         }
         String mt0 = t.team(), dt0 = NPCLifePlugin.get().teams().teamOf(damager);
         if (mt0 != null && dt0 != null && NPCLifePlugin.get().teams().areHostile(mt0, dt0)) NPCLifePlugin.get().brains().alertAllies(this, damager);
+        if (damager == avoid) { avoid = null; avoidUntil = 0; }
         if (cfgB("revenge", true) && damager != target) {
             String mt = t.team(), dt = NPCLifePlugin.get().teams().teamOf(damager);
-            if (mt == null || !mt.equalsIgnoreCase(dt)) { revenge = damager; revengeUntil = n + 20 * 12; }
+            if (mt == null || !mt.equalsIgnoreCase(dt)) {
+                revenge = damager;
+                revengeUntil = n + 20 * 12;
+                if (target == null && prof != null && damager.isValid()) {             // being hit with no target: fight back right away
+                    target = damager; ringCount = 0; lastSeenTarget = n; lastKnown = damager.getLocation().clone();
+                    visible = true; visAt = n; reactionUntil = n + prof.reactionTicks;
+                }
+            }
         }
     }
 

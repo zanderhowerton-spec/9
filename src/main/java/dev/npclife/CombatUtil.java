@@ -119,7 +119,7 @@ final class CombatUtil {
 
     void think(double dist, double frac, double tFrac, boolean targetTrapped) {
         long now = c.now;
-        if (c.state == Combat.State.HEAL && !healing && now >= healCd) startHeal();
+        if (c.state == Combat.State.HEAL && !healing && now >= healCd && !throwing()) startHeal();
         if (healing || throwing() || c.shieldUp) return;                 // shielding: movement only, nothing else
         if (c.state == Combat.State.RETREAT && dist < 9) createGap(dist, frac);
         tryWeb(dist, frac);
@@ -199,7 +199,7 @@ final class CombatUtil {
     /** Eating/drinking/throwing: it can't block and use an item at once, and once started it is always finished - even while being hit. Works while walking. */
     private void startConsume(int s) {
         PlayerInventory inv = inv();
-        if (s < 0 || healing) return;
+        if (s < 0 || healing || throwing()) return;
         if (Gear.isAir(inv.getItem(s))) return;
         c.log("USE " + inv.getItem(s).getType() + " hp=" + Combat.fmt(c.me.getHealth()) + " food=" + c.me.getFoodLevel() + " sat=" + Combat.fmt(c.me.getSaturation())
                 + " enemy-dist=" + (c.target == null ? "-" : Combat.fmt(Combat.dist(c.me, c.target))));
@@ -631,6 +631,8 @@ final class CombatUtil {
     }
 
     private void launchWind(Vector point) {
+        if (healing) return;
+        c.lowerShield();
         PlayerInventory inv = inv();
         int slot = Gear.findSlot(inv, Material.WIND_CHARGE);
         if (slot < 0) return;
@@ -739,6 +741,8 @@ final class CombatUtil {
     }
 
     private void throwPearl(Location spot) {
+        if (healing) return;
+        c.lowerShield();
         PlayerInventory inv = inv();
         int slot = Gear.findSlot(inv, Material.ENDER_PEARL);
         if (slot < 0) return;
@@ -1038,6 +1042,7 @@ final class CombatUtil {
 
     /** Spear Lunge swap: turn away from the enemy, lunge out of reach, then swap back to the normal weapon. */
     private void lungeAway(Vector toEnemy) {
+        c.lowerShield();
         PlayerInventory inv = inv();
         int spear = Weapons.bestSlot(inv, Weapons.Kind.SPEAR);
         if (spear < 0) return;
@@ -1056,6 +1061,17 @@ final class CombatUtil {
     }
 
     void cuePotions(long at) { potCueAt = at; }
+
+    /** Can it open a gap right now (pearl, wind charge in the air, or a spear lunge)? */
+    boolean canGap() {
+        long now = c.now;
+        PlayerInventory inv = inv();
+        boolean pearl = c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
+                && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
+        boolean wind = c.prof.has(0.4) && now >= windCd && c.me.getCooldown(Material.WIND_CHARGE) <= 0 && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
+        boolean lunge = c.prof.has(0.7) && now >= lungeCd && Weapons.bestSlot(inv, Weapons.Kind.SPEAR) >= 0;
+        return pearl || wind || lunge;
+    }
 
     /** Wind-charge gap: in the air (jumping first if needed), blast just below and toward the enemy - it throws us away and up. */
     private void windGap(Vector toEnemy) {
@@ -1121,14 +1137,16 @@ final class CombatUtil {
             }
         }
         // 2) XP bottles to mend damaged armor while nobody is on it (high tiers refill between engagements)
-        if (now >= consumeCd && now - c.lastHurtTick >= 80 && (c.target == null || !c.visible || Combat.dist(p, c.target) >= 12) && mend()) return;
+        Entity threat = c.target != null ? c.target : c.nearestHostile(14);
+        double threatDist = threat == null ? 999 : Combat.dist(p, threat);
+        if (now >= consumeCd && now - c.lastHurtTick >= 80 && threatDist >= 12 && mend()) return;
         // 3) staying healthy between exchanges (not hit for 3 s, enemy not right on top of it)
         //    - absorption gone while a fight is on: gapple it back - absorption never regenerates by itself
         //    - hurt with hunger/saturation low: gapple (4 hunger, 9.6 saturation) switches on fast regen (1 HP every 0.5 s at 20 hunger)
         //    - hunger under 18: natural regen has stopped - eat something
         //    - already full hunger + saturation and only a bit hurt: fast regen is doing the work, don't waste an apple
         if (now < consumeCd || now - c.lastHurtTick < 60) return;
-        if (c.target != null && c.visible && Combat.dist(p, c.target) < 8) return;
+        if (threatDist < 8) return;
         int gap = Gear.findSlot(inv, Material.GOLDEN_APPLE);
         int food = p.getFoodLevel();
         float sat = p.getSaturation();
