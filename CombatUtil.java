@@ -1,0 +1,1256 @@
+package dev.npclife;
+
+import net.citizensnpcs.api.ai.Navigator;
+import org.bukkit.Bukkit;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.SoundCategory;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Arrow;
+import org.bukkit.entity.EnderPearl;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.entity.ThrownPotion;
+import org.bukkit.entity.WindCharge;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.potion.PotionType;
+import org.bukkit.util.Vector;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Utility behaviour for fights: healing, totem/offhand management, cobwebs (place + escape), ender pearls, wind charges,
+ * water-bucket clutches, bow shooting and bridging. Every action has a reaction delay, a cooldown, and checks whether it
+ * actually makes sense before it happens.
+ */
+final class CombatUtil {
+    private static final class GroundInfo {
+        final Block ground; final double dist; final boolean liquid, lava;
+        GroundInfo(Block ground, double dist, boolean liquid, boolean lava) { this.ground = ground; this.dist = dist; this.liquid = liquid; this.lava = lava; }
+    }
+
+    private final Combat c;
+
+    // healing
+    private boolean healing, healUseOn, healMeta;
+    private long healStart, healEnd, healCd;
+    private int healHeldSlot, healBefore;
+    private ItemStack healItem;
+    // clutch / falling
+    private boolean falling, clutchIntent, clutchDecided, windCushion, placedWater;
+    private double fallStartY;
+    private Block waterBlock;
+    private long pickupAt, clutchReadyAt;
+    // web
+    private long webReact, webBusyUntil, webCd;
+    // throwing
+    private long pearlCd, windCd, throwUntil;
+    // offhand
+    private long offhandNext, lastOffhandSwap;
+    // bow
+    private boolean drawing;
+    private long drawStart, nextShot;
+    private int drawTicks;
+    // bridging
+    boolean bridging;
+    private Vector bridgeDir;
+    private Location bridgeGoal;
+    private long bridgeNext, bridgeStartAt, reachCheckAt, bridgeReachAt;
+    private int bridgePlaced;
+    private final Set<Block> placed = new HashSet<>();
+    private boolean reachable = true;
+    // gaps, consuming, ice, water, traps
+    private long gapCd, consumeCd, trapCd, iceNext, iceBoostUntil;
+    private boolean iceDecided, iceRun, swimUp, swimIgnore, splashing;
+    private long potCueAt, lungeCd;
+    private Entity potEngage;
+    private Vector drinkFloor = new Vector(0, 0, 0);
+
+    CombatUtil(Combat c) { this.c = c; }
+
+    private static NPCLifePlugin plugin() { return NPCLifePlugin.get(); }
+    private PlayerInventory inv() { return c.me.getInventory(); }
+    private void later(long ticks, Runnable r) { Bukkit.getScheduler().runTaskLater(plugin(), r, Math.max(1, ticks)); }
+    private double hpFrac() { return c.me.getHealth() / Math.max(1.0, c.me.getMaxHealth()); }
+    private static float yawOf(Vector d) { return (float) Math.toDegrees(Math.atan2(-d.getX(), d.getZ())); }
+    private static float pitchOf(Vector d) { return (float) Math.toDegrees(-Math.asin(Math.max(-1, Math.min(1, d.getY())))); }
+
+    private void sound(Block b) {
+        b.getWorld().playSound(b.getLocation().add(0.5, 0.5, 0.5), b.getBlockData().getSoundGroup().getPlaceSound(), 1f, 0.9f);
+    }
+
+    // ------------------------------------------------------------------ top-level hooks used by Combat
+    void passive() { fallTick(); swimTick(); webTick(); offhandTick(); healTick(); topUp(); }
+
+    boolean busy() {
+        return (falling && (clutchIntent || windCushion)) || pickupAt > 0 || webReact > 0 || webBusyUntil > c.now || healing || bridging;
+    }
+
+    boolean usingItem() { return healing || drawing; }
+    boolean healing() { return healing; }
+    boolean throwing() { return c.now < throwUntil; }
+
+    void tick() { }
+
+    void think(double dist, double frac, double tFrac, boolean targetTrapped) {
+        long now = c.now;
+        if (c.state == Combat.State.HEAL && !healing && now >= healCd) startHeal();
+        if (healing || throwing() || c.shieldUp) return;                 // shielding: movement only, nothing else
+        if (c.state == Combat.State.RETREAT && dist < 6) createGap(dist, frac);
+        tryWeb(dist, frac);
+        tryWind(dist, frac);
+        tryPearl(dist, frac);
+    }
+
+    void reset() {
+        healing = false; drawing = false; bridging = false; falling = false; clutchIntent = false; windCushion = false;
+        webReact = 0; placed.clear();
+        try { AnimUtil.setUsingHeldItem(c.brain.npc(), false); } catch (Throwable ignored) { /* npc may be gone */ }
+    }
+
+    void stopUse() {
+        if (healing) healing = false;
+        cancelDraw();
+        if (bridging) { bridging = false; c.brain.setManualSneak(false); }
+        AnimUtil.setUsingHeldItem(c.brain.npc(), false);
+    }
+
+    int alliesNear() { return plugin().brains().alliesNear(c, 15).size(); }
+    List<Entity> nearbyAllies(double r) { return plugin().brains().alliesNear(c, r); }
+
+    // ------------------------------------------------------------------ healing
+    private static double healValue(ItemStack it) {
+        if (it == null) return 0;
+        switch (it.getType()) {
+            case GOLDEN_APPLE: return 4;
+            case ENCHANTED_GOLDEN_APPLE: return 8;
+            case POTION:
+            case SPLASH_POTION: {
+                if (!(it.getItemMeta() instanceof PotionMeta pm)) return 0;
+                PotionType pt = pm.getBasePotionType();
+                if (pt == null) return 0;
+                String n = pt.name();
+                return n.equals("STRONG_HEALING") ? 8 : n.equals("HEALING") ? 4 : 0;
+            }
+            default: return 0;
+        }
+    }
+
+    /**
+     * Which healing item, by skill. Facts (Java 1.21): golden apple = Regeneration II 5 s (~4 HP) + Absorption I 2 min (+4 HP);
+     * enchanted = Regeneration II 20 s (~16 HP) + Absorption IV (+16 HP) + Resistance + Fire Resistance; eating takes 1.6 s;
+     * healing potions are instant (4 / 8 HP). Skilled players keep enchanted apples for emergencies, take the instant potion when
+     * they need a quick 4 HP, and don't waste anything; beginners just grab the strongest thing they have.
+     */
+    private int healSlot() {
+        PlayerInventory inv = inv();
+        int pot = Gear.findSlot(inv, it -> it.getType() == Material.SPLASH_POTION && healValue(it) > 0);       // splash potions first,
+        if (pot < 0) pot = Gear.findSlot(inv, it -> it.getType() == Material.POTION && healValue(it) > 0);       // drinkable ones when they run out
+        int gap = Gear.findSlot(inv, Material.GOLDEN_APPLE);
+        int egap = Gear.findSlot(inv, Material.ENCHANTED_GOLDEN_APPLE);
+        double frac = hpFrac(), missing = c.me.getMaxHealth() - c.me.getHealth();
+        if (c.prof.has(0.6)) {
+            if (egap >= 0 && (frac < 0.3 || alliesNear() == 0 && frac < 0.4)) return egap;
+            if (pot >= 0 && missing >= 4) return pot;
+            if (gap >= 0) return gap;
+            if (egap >= 0 && frac < 0.4) return egap;
+            return pot;
+        }
+        for (int s : new int[]{egap, gap, pot}) if (s >= 0) return s;
+        return -1;
+    }
+
+    boolean hasHealing() { return healSlot() >= 0; }
+
+    boolean healSafe(double dist) { return !(dist < 3.2 && c.now - c.lastHurtTick < 8); }
+
+    private void startHeal() { startConsume(healSlot()); }
+
+    /** Eating/drinking/throwing: it can't block and use an item at once, and once started it is always finished - even while being hit. Works while walking. */
+    private void startConsume(int s) {
+        PlayerInventory inv = inv();
+        if (s < 0 || healing) return;
+        if (Gear.isAir(inv.getItem(s))) return;
+        c.lowerShield();
+        Gear.hold(inv, s);
+        healHeldSlot = inv.getHeldItemSlot();
+        healItem = inv.getItemInMainHand().clone();
+        healBefore = inv.getItemInMainHand().getAmount();
+        healing = true;
+        healUseOn = false;
+        splashing = false;
+        healStart = c.now + (c.prof.has(0.7) ? 1 + c.rng.nextInt(2) : c.prof.has(0.4) ? 2 + c.rng.nextInt(3) : 4 + c.rng.nextInt(6));
+        healEnd = healStart + 32;                      // eating a golden apple takes 1.6 s = 32 ticks
+        c.itemSwapUntil = healEnd + 30;
+        Material m = healItem.getType();
+        if (m == Material.SPLASH_POTION) { throwSplash(); return; }
+        if (m == Material.POTION) {                    // drinking: look down at the ground first
+            drinkFloor = c.me.getLocation().toVector().add(new Vector(0, -0.8, 0));
+            Vector d = drinkFloor.clone().subtract(c.me.getEyeLocation().toVector());
+            if (d.lengthSquared() > 0.01) { d.normalize(); c.forceAim(yawOf(d), pitchOf(d), 60); }
+        }
+    }
+
+    /** Splash potion: look down at the ground at its feet, THEN throw it there (so it hits the NPC itself), with sound and arm swing. */
+    private void throwSplash() {
+        final Player p = c.me;
+        splashing = true;
+        healUseOn = true;
+        healEnd = c.now + 40;
+        final int heldSlot = healHeldSlot;
+        final ItemStack potion = healItem.clone();
+        final Vector floor = p.getLocation().toVector().add(new Vector(0, -0.8, 0));
+        later(Math.max(1, healStart - c.now), () -> aimThen(floor, 18, () -> {
+            if (!p.isValid()) return;
+            double j = 0.06;
+            ThrownPotion tp = p.launchProjectile(ThrownPotion.class, new Vector((c.rng.nextDouble() - 0.5) * j, -0.9, (c.rng.nextDouble() - 0.5) * j));
+            tp.setItem(potion);
+            Gear.consume(p.getInventory(), heldSlot, 1);
+            p.swingMainHand();
+            p.getWorld().playSound(p.getLocation(), "entity.splash_potion.throw", SoundCategory.PLAYERS, 0.6f, 0.9f + c.rng.nextFloat() * 0.2f);
+            splashing = false;
+            healing = false;
+            healCd = c.now + 40 + c.rng.nextInt(40);
+            consumeCd = c.now + 30 + c.rng.nextInt(60);
+            c.restoreWeaponLater(c.prof.has(0.7) ? 3 + c.rng.nextInt(3) : 8 + c.rng.nextInt(8));
+            later(12, () -> {                                                       // safety net if the splash didn't reach a server-side NPC
+                if (!p.isValid() || !(potion.getItemMeta() instanceof PotionMeta pm) || pm.getBasePotionType() == null) return;
+                for (PotionEffect fx : pm.getBasePotionType().getPotionEffects())
+                    if (!fx.getType().isInstant() && !p.hasPotionEffect(fx.getType())) p.addPotionEffect(fx);
+            });
+        }));
+    }
+
+    private void healTick() {
+        if (!healing) return;
+        long now = c.now;
+        if (splashing) {
+            if (now >= healEnd + 20) { splashing = false; healing = false; healCd = now + 40; c.restoreWeaponLater(4); }   // never lined up: gave up
+            return;
+        }
+        boolean potion = healItem != null && healItem.getType() == Material.POTION;
+        if (!healUseOn && now >= healStart) {
+            if (!(potion && !aimedAt(drinkFloor, 28) && now < healStart + 20)) {      // potions: only after it looks at the ground
+                healUseOn = true;
+                healMeta = AnimUtil.setUsingHeldItem(c.brain.npc(), true);
+                if (potion) c.me.swingMainHand();
+                healEnd = now + 32;
+            }
+        }
+        if (healUseOn && !healMeta && now % 12 == 0) AnimUtil.play(c.me, "START_USE_MAINHAND_ITEM");
+        if (healUseOn && potion && now % 5 == 0)
+            c.me.getWorld().playSound(c.me.getLocation(), "entity.generic.drink", SoundCategory.PLAYERS, 0.5f, 0.9f + c.rng.nextFloat() * 0.2f);
+        if (healUseOn && now >= healEnd) finishHeal();
+    }
+
+    void onHurtWhileHealing(double dmg) { /* it keeps eating: an interrupted apple is a wasted apple */ }
+
+    private void abortHeal() {
+        AnimUtil.setUsingHeldItem(c.brain.npc(), false);
+        AnimUtil.play(c.me, "STOP_USE_ITEM");
+        healing = false;
+        healCd = c.now + 40;
+        c.restoreWeaponLater(6);
+    }
+
+    private void finishHeal() {
+        AnimUtil.setUsingHeldItem(c.brain.npc(), false);
+        AnimUtil.play(c.me, "STOP_USE_ITEM");
+        PlayerInventory inv = inv();
+        ItemStack cur = inv.getItem(healHeldSlot);
+        boolean consumed = Gear.isAir(cur) || cur.getType() != healItem.getType() || cur.getAmount() < healBefore;   // vanilla already ate it?
+        if (!consumed) { applyHeal(healItem); Gear.consume(inv, healHeldSlot, 1); }
+        Material hm = healItem.getType();
+        if (hm == Material.GOLDEN_APPLE || hm == Material.ENCHANTED_GOLDEN_APPLE) c.brain.feed(6);
+        healing = false;
+        healCd = c.now + 60 + c.rng.nextInt(40);
+        c.restoreWeaponLater(c.prof.has(0.7) ? 3 + c.rng.nextInt(3) : c.prof.has(0.4) ? 6 + c.rng.nextInt(5) : 10 + c.rng.nextInt(9));   // back to fighting: fast for pros
+    }
+
+    private void applyHeal(ItemStack it) {
+        Player p = c.me;
+        switch (it.getType()) {
+            case GOLDEN_APPLE -> { eff(p, "regeneration", 100, 1); eff(p, "absorption", 2400, 0); }
+            case ENCHANTED_GOLDEN_APPLE -> { eff(p, "regeneration", 400, 1); eff(p, "absorption", 2400, 3); eff(p, "resistance", 6000, 0); eff(p, "fire_resistance", 6000, 0); }
+            case POTION -> {
+                if (it.getItemMeta() instanceof PotionMeta pm && pm.getBasePotionType() != null)
+                    for (PotionEffect pe : pm.getBasePotionType().getPotionEffects()) p.addPotionEffect(pe);
+            }
+            default -> { }
+        }
+    }
+
+    private static void eff(Player p, String key, int ticks, int amp) {
+        PotionEffectType t = PotionEffectType.getByKey(NamespacedKey.minecraft(key));
+        if (t != null) p.addPotionEffect(new PotionEffect(t, ticks, amp));
+    }
+
+    // ------------------------------------------------------------------ totem / offhand
+    void afterPop() { offhandNext = c.now + c.prof.reactionTicks; lastOffhandSwap = c.now - 100; }
+
+    private void offhandTick() {
+        long now = c.now;
+        if (now < offhandNext || usingItem()) return;
+        offhandNext = now + 10 + c.rng.nextInt(6);
+        PlayerInventory inv = inv();
+        ItemStack off = inv.getItemInOffHand();
+        boolean haveTotem = off.getType() == Material.TOTEM_OF_UNDYING || Gear.findSlot(inv, Material.TOTEM_OF_UNDYING) >= 0;
+        boolean haveShield = off.getType() == Material.SHIELD || Gear.findSlot(inv, Material.SHIELD) >= 0;
+        if (!haveTotem && !haveShield) return;
+        double frac = hpFrac();
+        double below = Combat.cfg("totem-below", 0.4);
+        // the shield lives in the offhand; the totem only takes its place when health is low (with some margin so it doesn't flip-flop)
+        boolean wantTotem = haveTotem && (!haveShield || frac <= below || (off.getType() == Material.TOTEM_OF_UNDYING && frac < below + 0.15));
+        final Material want = wantTotem ? Material.TOTEM_OF_UNDYING : Material.SHIELD;
+        if (off.getType() == want || now < lastOffhandSwap + 40) return;
+        final int slot = Gear.findSlot(inv, want);
+        if (slot < 0) return;
+        lastOffhandSwap = now;
+        if (c.rng.nextDouble() < c.prof.mistake * 0.5) return;                    // forgot / got it wrong this time, tries again later
+        if (want != Material.SHIELD) c.lowerShield();
+        later(c.prof.reactionTicks + c.rng.nextInt(8), () -> {            // swapping takes a human moment, never instant
+            if (!c.me.isValid()) return;
+            PlayerInventory i2 = c.me.getInventory();
+            ItemStack a = i2.getItem(slot);
+            if (Gear.isAir(a) || a.getType() != want) return;
+            ItemStack old = i2.getItemInOffHand();
+            i2.setItem(slot, Gear.isAir(old) ? null : old);
+            i2.setItemInOffHand(a);
+        });
+    }
+
+    // ------------------------------------------------------------------ falling: water bucket clutch / wind cushion
+    private GroundInfo scanGround(Player p, int max) {
+        Location l = p.getLocation();
+        World w = l.getWorld();
+        int x = l.getBlockX(), z = l.getBlockZ(), y0 = (int) Math.floor(l.getY());
+        if (!w.isChunkLoaded(x >> 4, z >> 4)) return null;
+        for (int i = 0; i <= max; i++) {
+            int y = y0 - i;
+            if (y < w.getMinHeight()) return null;
+            Block b = w.getBlockAt(x, y, z);
+            Material m = b.getType();
+            double d = l.getY() - (y + 1);
+            if (m == Material.LAVA) return new GroundInfo(b, d, false, true);
+            if (b.isLiquid() || m == Material.COBWEB || m == Material.SLIME_BLOCK) return new GroundInfo(b, d, true, false);
+            if (m.isSolid()) return new GroundInfo(b, d, false, false);
+        }
+        return null;
+    }
+
+    private void fallTick() {
+        Player p = c.me;
+        long now = c.now;
+        if (pickupAt > 0 && now >= pickupAt) pickupWater();
+        boolean ground = p.isOnGround() || p.isInWater() || p.isClimbing();
+        if (ground) {
+            if (falling) {
+                falling = false; clutchIntent = false; windCushion = false; clutchDecided = false;
+                if (placedWater && pickupAt == 0) pickupAt = now + (c.prof.has(0.4) ? 1 + c.rng.nextInt(3) : 6 + c.rng.nextInt(8));   // above beginner: picks the water up quickly
+            }
+            return;
+        }
+        Vector v = p.getVelocity();
+        if (!falling) {
+            if (v.getY() < -0.35) { falling = true; fallStartY = p.getLocation().getY(); clutchDecided = false; clutchIntent = false; }
+            else return;
+        }
+        if (v.getY() > 0.05) { falling = false; return; }                        // launched upward again
+        double fallen = fallStartY - p.getLocation().getY();
+        GroundInfo g = scanGround(p, 70);
+        if (!clutchDecided && fallen >= 4) {
+            clutchDecided = true;
+            double expected = fallen + (g == null ? 99 : g.dist);
+            boolean dangerous = expected >= 10 || (expected - 3) >= p.getHealth() * 0.6;
+            if (dangerous && g != null && !g.liquid && !g.lava) {
+                double attempt = c.prof.elite ? 1.0 : Math.max(0.45, Math.min(0.97, Combat.cfg("clutch-chance", 0.8) + (c.prof.skill - 0.5) * 0.2));
+                PlayerInventory inv = inv();
+                if (Gear.findSlot(inv, Material.WATER_BUCKET) >= 0 && c.rng.nextDouble() < attempt * (1 - c.prof.mistake * 0.5)) {
+                    clutchIntent = true;
+                    Gear.holdMaterial(inv, Material.WATER_BUCKET);                // equip early: it takes a moment
+                    clutchReadyAt = now + c.prof.reactionTicks / 2;
+                } else if (Gear.findSlot(inv, Material.WIND_CHARGE) >= 0 && c.prof.skill > 0.35 && c.rng.nextDouble() < 0.5) windCushion = true;
+            }
+        }
+        if (clutchIntent && !placedWater && g != null) {
+            // it has to be LOOKING at the ground it will land on before it can place water there
+            Vector at = new Vector(p.getLocation().getX(), g.ground.getY() + 1.0, p.getLocation().getZ());
+            Vector look = at.clone().subtract(p.getEyeLocation().toVector());
+            if (look.lengthSquared() > 0.01) { look.normalize(); c.forceAim(yawOf(look), pitchOf(look), 3); }
+            if (now >= clutchReadyAt && g.dist <= 4.3 && aimedAt(at, 18) && (c.prof.elite || c.rng.nextDouble() < 0.30 + 0.65 * c.prof.skill)) placeWater(g);   // the less skilled may mistime it
+            if (g.dist < 0.7 && !placedWater) clutchIntent = false;                              // too late
+        }
+        if (windCushion && g != null && g.dist <= 3.0 && now >= windCd) {
+            windCushion = false;
+            launchWind(new Vector(p.getLocation().getX(), g.ground.getY() + 1.0, p.getLocation().getZ()));
+        }
+        if (placedWater && waterBlock != null && (p.isInWater() || Math.abs(p.getLocation().getY() - waterBlock.getY()) < 1.2)) p.setFallDistance(0f);
+    }
+
+    private void placeWater(GroundInfo g) {
+        Block above = g.ground.getRelative(BlockFace.UP);
+        if (!(above.getType().isAir() || above.isPassable())) return;
+        PlayerInventory inv = inv();
+        int s = Gear.findSlot(inv, Material.WATER_BUCKET);
+        if (s < 0) return;
+        above.setType(Material.WATER);
+        inv.setItem(s, new ItemStack(Material.BUCKET));
+        placedWater = true;
+        waterBlock = above;
+        c.me.swingMainHand();
+        above.getWorld().playSound(above.getLocation().add(0.5, 0.5, 0.5), "item.bucket.empty", SoundCategory.BLOCKS, 1f, 1f);
+    }
+
+    private void pickupWater() {
+        if (waterBlock != null && waterBlock.getType() == Material.WATER) {
+            waterBlock.setType(Material.AIR);
+            waterBlock.getWorld().playSound(waterBlock.getLocation().add(0.5, 0.5, 0.5), "item.bucket.fill", SoundCategory.BLOCKS, 1f, 1f);
+        }
+        PlayerInventory inv = inv();
+        int s = Gear.findSlot(inv, Material.BUCKET);
+        if (s >= 0) inv.setItem(s, new ItemStack(Material.WATER_BUCKET));
+        placedWater = false;
+        pickupAt = 0;
+        waterBlock = null;
+        if (c.target != null) c.restoreWeaponLater(3);
+    }
+
+    // ------------------------------------------------------------------ cobwebs
+    static boolean inWeb(Entity e) {
+        Block f = e.getLocation().getBlock();
+        return f.getType() == Material.COBWEB || f.getRelative(BlockFace.UP).getType() == Material.COBWEB;
+    }
+
+    private static Block webBlock(Entity e) {
+        Block f = e.getLocation().getBlock();
+        if (f.getType() == Material.COBWEB) return f;
+        Block u = f.getRelative(BlockFace.UP);
+        return u.getType() == Material.COBWEB ? u : null;
+    }
+
+    private boolean hasBlade(PlayerInventory inv) {
+        return Weapons.bestSlot(inv, Weapons.Kind.SWORD) >= 0 || Weapons.bestSlot(inv, Weapons.Kind.AXE) >= 0 || Gear.findSlot(inv, Material.SHEARS) >= 0;
+    }
+
+    private void webTick() {
+        long now = c.now;
+        if (!inWeb(c.me)) { webReact = 0; return; }
+        if (now < webBusyUntil) return;
+        if (webReact == 0) { webReact = now + c.prof.reactionTicks + c.rng.nextInt(7); return; }      // takes a moment to notice
+        if (now < webReact) return;
+        webReact = 0;
+        PlayerInventory inv = inv();
+        boolean enemyNear = c.target != null && Combat.dist(c.me, c.target) < 9;
+        boolean water = Gear.findSlot(inv, Material.WATER_BUCKET) >= 0;
+        webBusyUntil = now + 22;
+        if (water && (enemyNear || c.prof.skill > 0.5) && c.rng.nextDouble() < 0.5 + c.prof.skill * 0.45) escapeWithWater();
+        else if (hasBlade(inv)) cutWeb();
+        // otherwise it just walks out of the web, slowly
+    }
+
+    private void escapeWithWater() {
+        final Player p = c.me;
+        final PlayerInventory inv = p.getInventory();
+        final Block web = webBlock(p);
+        if (web == null) return;
+        if (!Gear.holdMaterial(inv, Material.WATER_BUCKET)) return;
+        final Vector center = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5);
+        later(2 + c.rng.nextInt(3), () -> aimThen(center, 16, () -> {            // look at the web, THEN place the water on it
+            if (!p.isValid() || web.getType() != Material.COBWEB) return;
+            web.setType(Material.WATER);                                          // flowing water destroys cobwebs
+            int s2 = Gear.findSlot(inv, Material.WATER_BUCKET);
+            if (s2 >= 0) inv.setItem(s2, new ItemStack(Material.BUCKET));
+            p.swingMainHand();
+            web.getWorld().playSound(web.getLocation().add(0.5, 0.5, 0.5), "item.bucket.empty", SoundCategory.BLOCKS, 1f, 1f);
+            later(c.prof.has(0.4) ? 6 : 14, () -> {                              // above beginner: picks the water back up quickly
+                if (web.getType() == Material.WATER) web.setType(Material.AIR);
+                int b = Gear.findSlot(inv, Material.BUCKET);
+                if (b >= 0) inv.setItem(b, new ItemStack(Material.WATER_BUCKET));
+                c.restoreWeaponLater(2);
+            });
+        }));
+    }
+
+    private void cutWeb() {
+        final Block web = webBlock(c.me);
+        if (web == null) return;
+        PlayerInventory inv = inv();
+        int blade = Weapons.bestSlot(inv, Weapons.Kind.SWORD);
+        if (blade < 0) blade = Weapons.bestSlot(inv, Weapons.Kind.AXE);
+        if (blade < 0) blade = Gear.findSlot(inv, Material.SHEARS);
+        if (blade >= 0) Gear.hold(inv, blade);
+        final int total = 10 + c.rng.nextInt(7);
+        c.itemSwapUntil = c.now + total + 6;
+        Vector d = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5).subtract(c.me.getEyeLocation().toVector());
+        if (d.lengthSquared() > 0.01) { d.normalize(); c.forceAim(yawOf(d), pitchOf(d), total); }       // looks at the web while cutting it
+        for (int tick = 2; tick < total; tick += 4 + c.rng.nextInt(2))
+            later(tick, () -> { if (c.me.isValid() && web.getType() == Material.COBWEB) c.me.swingMainHand(); });   // swings the blade at it
+        later(total, () -> {
+            if (!c.me.isValid()) return;
+            if (web.getType() == Material.COBWEB) { web.setType(Material.AIR); c.me.swingMainHand(); }
+            Block up = web.getRelative(BlockFace.UP);
+            if (up.getType() == Material.COBWEB) up.setType(Material.AIR);
+            c.restoreWeaponLater(2);
+        });
+    }
+
+    private void tryWeb(double dist, double frac) {
+        long now = c.now;
+        if (now < webCd || webBusyUntil > now || c.target == null || !c.prof.has(0.3)) return;
+        PlayerInventory inv = inv();
+        int slot = Gear.findSlot(inv, Material.COBWEB);
+        if (slot < 0 || dist < 2.0 || dist > 5.8 || inWeb(c.target) || !c.visible) return;
+        boolean retreating = c.state == Combat.State.RETREAT || c.state == Combat.State.HEAL;
+        boolean chasing = c.state == Combat.State.PURSUE;
+        boolean stun = c.state == Combat.State.ENGAGE && c.prof.has(0.75) && dist <= 3.8;     // stun web: pin them, then crit-chain
+        if (!stun && dist < 2.6) return;
+        double p = c.prof.utility * (retreating ? 0.5 : chasing ? 0.35 : stun ? 0.5 : 0.06) * (0.5 + 0.5 * c.prof.skill) * c.prof.webAff;
+        if (c.rng.nextDouble() >= p) return;
+        final Block b = c.target.getLocation().getBlock();
+        if (!b.getType().isAir() || c.me.getLocation().getBlock().equals(b) || !hasSupport(b) || Combat.airborne(c.target)) return;   // never itself, never in mid-air
+        webCd = now + 160 + c.rng.nextInt(120);
+        Gear.hold(inv, slot);
+        c.itemSwapUntil = now + 30;
+        final Vector center = new Vector(b.getX() + 0.5, b.getY() + 0.2, b.getZ() + 0.5);
+        later(2 + c.prof.reactionTicks / 4, () -> aimThen(center, 16, () -> {            // it has to LOOK at the spot before placing the web
+            if (!c.me.isValid() || !b.getType().isAir() || !hasSupport(b)) return;
+            b.setType(Material.COBWEB);
+            Gear.consumeMaterial(c.me.getInventory(), Material.COBWEB);
+            c.me.swingMainHand();
+            sound(b);
+            Cleanup.track(b, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
+            c.restoreWeaponLater(6);
+        }));
+    }
+
+    // ------------------------------------------------------------------ wind charges
+    private void tryWind(double dist, double frac) {
+        long now = c.now;
+        PlayerInventory inv = inv();
+        if (now < windCd || c.target == null || !c.prof.has(0.4) || c.me.getCooldown(Material.WIND_CHARGE) > 0 || Gear.findSlot(inv, Material.WIND_CHARGE) < 0) return;
+        double u = c.prof.utility * (0.5 + 0.5 * c.prof.skill);
+        Vector me = c.me.getLocation().toVector(), enemy = c.target.getLocation().toVector();
+        Vector toE = enemy.clone().subtract(me).setY(0);
+        if (toE.lengthSquared() < 0.01) return;
+        toE.normalize();
+        Combat.State st = c.state;
+        if (false) {
+            // defensive: explode between us - the blast throws us backwards and up
+            launchWind(new Vector(me.getX() + toE.getX() * 1.1, me.getY() - 0.1, me.getZ() + toE.getZ() * 1.1));
+        } else if (st == Combat.State.ENGAGE && dist < 4.5 && c.prof.has(0.85) && c.grounded() && c.rng.nextDouble() < 0.05 * c.prof.windAff) {
+            launchWind(new Vector(me.getX(), me.getY() - 0.2, me.getZ()));            // wind-charge crit combo: launch up, hit on the way down
+            c.critBoostUntil = now + 45;
+        } else if (st == Combat.State.ENGAGE && dist < 5.5 && edgeNear(c.target, toE) && c.rng.nextDouble() < u * 0.25) {
+            launchWind(new Vector(enemy.getX(), enemy.getY(), enemy.getZ()));      // offensive: knock them off an edge
+        } else if (enemy.getY() - me.getY() > 3.5 && enemy.getY() - me.getY() < 9 && dist < 9 && !reachable && c.rng.nextDouble() < u * 0.4) {
+            launchWind(new Vector(me.getX() + toE.getX() * 0.5, me.getY() - 0.1, me.getZ() + toE.getZ() * 0.5));   // reposition: get up onto a ledge
+        }
+    }
+
+    private boolean edgeNear(Entity t, Vector away) {
+        Location l = t.getLocation();
+        World w = l.getWorld();
+        for (int i = 1; i <= 2; i++) {
+            int x = (int) Math.floor(l.getX() + away.getX() * i * 1.2), z = (int) Math.floor(l.getZ() + away.getZ() * i * 1.2);
+            if (!w.isChunkLoaded(x >> 4, z >> 4)) return false;
+            boolean ground = false;
+            for (int dy = 1; dy <= 4 && !ground; dy++) ground = w.getBlockAt(x, l.getBlockY() - dy, z).getType().isSolid();
+            if (!ground) return true;
+        }
+        return false;
+    }
+
+    private void launchWind(Vector point) {
+        PlayerInventory inv = inv();
+        int slot = Gear.findSlot(inv, Material.WIND_CHARGE);
+        if (slot < 0) return;
+        windCd = c.now + 30 + c.rng.nextInt(20);
+        long delay = 6 + c.prof.reactionTicks / 4 + c.rng.nextInt(3);          // long enough to turn the head towards the blast
+        throwUntil = c.now + delay + 10;
+        Gear.hold(inv, slot);
+        Vector d0 = point.clone().subtract(c.me.getEyeLocation().toVector());
+        if (d0.lengthSquared() > 0.01) { d0.normalize(); c.forceAim(yawOf(d0), pitchOf(d0), (int) delay + 3); }
+        later(delay, () -> {
+            if (!c.me.isValid()) return;
+            Vector dir = point.clone().subtract(c.me.getEyeLocation().toVector());
+            if (dir.lengthSquared() < 0.01) return;
+            dir.normalize();
+            c.forceAim(yawOf(dir), pitchOf(dir), 3);
+            c.me.launchProjectile(WindCharge.class, dir.clone().multiply(1.5));
+            Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
+            c.me.setCooldown(Material.WIND_CHARGE, 10);
+            c.me.swingMainHand();
+            c.restoreWeaponLater(8);
+        });
+    }
+
+    /** Fallback when explosion knockback doesn't move a server-side NPC: give the launch ourselves. */
+    void windHit(Location at) {
+        final Player p = c.me;
+        if (p == null) return;
+        if (falling) p.setFallDistance(0f);
+        later(2, () -> {
+            if (!p.isValid() || p.getWorld() != at.getWorld() || p.getLocation().distance(at) > 3.0) return;
+            Vector v = p.getVelocity();
+            if (v.length() > 0.45) return;                                         // vanilla already launched us
+            Vector away = p.getLocation().toVector().subtract(at.toVector()).setY(0);
+            if (away.lengthSquared() < 0.01) away = new Vector(0, 0, 0); else away.normalize().multiply(0.7);
+            away.setY(0.75);
+            p.setVelocity(v.add(away));
+            if (falling) p.setFallDistance(0f);
+        });
+    }
+
+    // ------------------------------------------------------------------ ender pearls
+    private Location safeSpot(World w, double x, double z, int y0) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return null;
+        for (int dy = 3; dy >= -8; dy--) {
+            int y = y0 + dy;
+            Block floor = w.getBlockAt(bx, y - 1, bz), feet = floor.getRelative(BlockFace.UP), head = feet.getRelative(BlockFace.UP);
+            Material fm = floor.getType();
+            if (!fm.isSolid() || fm == Material.MAGMA_BLOCK || fm == Material.CACTUS || lavaNear(floor)) continue;
+            if (!feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
+            return new Location(w, bx + 0.5, y, bz + 0.5);
+        }
+        return null;
+    }
+
+    private Location landingNear(Location goal) {
+        Vector back = c.me.getLocation().toVector().subtract(goal.toVector()).setY(0);
+        if (back.lengthSquared() < 0.01) return null;
+        back.normalize().multiply(2.0);
+        return safeSpot(goal.getWorld(), goal.getX() + back.getX(), goal.getZ() + back.getZ(), goal.getBlockY());
+    }
+
+    private Location escapeSpot() {
+        Location here = c.me.getLocation();
+        Vector away = here.toVector().subtract(c.target.getLocation().toVector()).setY(0);
+        if (away.lengthSquared() < 0.01) return null;
+        away.normalize();
+        for (int k = 0; k < 6; k++) {
+            Vector d = away.clone().rotateAroundY((k - 2.5) * 0.35);
+            double dist = 14 + c.rng.nextInt(9);
+            Location spot = safeSpot(here.getWorld(), here.getX() + d.getX() * dist, here.getZ() + d.getZ() * dist, here.getBlockY());
+            if (spot == null) continue;
+            Vector dir = spot.toVector().add(new Vector(0, 1, 0)).subtract(c.me.getEyeLocation().toVector());
+            if (here.getWorld().rayTraceBlocks(c.me.getEyeLocation(), dir.clone().normalize(), dir.length(), FluidCollisionMode.NEVER, true) == null) return spot;
+        }
+        return null;
+    }
+
+    private void tryPearl(double dist, double frac) {
+        long now = c.now;
+        PlayerInventory inv = inv();
+        if (now < pearlCd || c.target == null || !c.prof.has(0.35) || c.me.getCooldown(Material.ENDER_PEARL) > 0 || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return;
+        double hp = c.me.getHealth(), u = c.prof.utility * (0.5 + 0.5 * c.prof.skill), dmg = Combat.cfg("pearl-damage", 5);
+        if (c.state == Combat.State.PURSUE && dist > Combat.cfg("pearl-min-distance", 30) && dist < 90 && c.targetMovingAway()
+                && hp > dmg + 4 && c.rng.nextDouble() < Math.min(0.9, u * 0.5 * c.prof.pearlAff + 0.15)) {                                      // keep up the pressure on someone running away
+            Location spot = landingNear(c.target.getLocation());
+            if (spot != null) throwPearl(spot);
+        } else if (false) {   // pearl out of trouble
+            Location spot = escapeSpot();
+            if (spot != null) throwPearl(spot);
+        }
+    }
+
+    private boolean tryPearlTo(Location goal) {
+        long now = c.now;
+        PlayerInventory inv = inv();
+        if (now < pearlCd || !c.prof.has(0.35) || c.state != Combat.State.PURSUE || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return false;
+        double u = c.prof.utility * (0.5 + 0.5 * c.prof.skill);
+        if (c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 4 || c.rng.nextDouble() >= Math.min(0.9, u * 0.6 * c.prof.pearlAff)) return false;
+        Location spot = landingNear(goal);
+        if (spot == null) return false;
+        throwPearl(spot);
+        return true;
+    }
+
+    private void throwPearl(Location spot) {
+        PlayerInventory inv = inv();
+        int slot = Gear.findSlot(inv, Material.ENDER_PEARL);
+        if (slot < 0) return;
+        final Vector target = spot.toVector().add(new Vector(0, 0.3, 0));
+        Vector dir0 = Ballistics.solve(c.me.getEyeLocation().toVector(), target, 1.5, 0.03, 0.99);
+        if (dir0 == null) return;
+        pearlCd = c.now + 120 + c.rng.nextInt(60);
+        long delay = 8 + c.prof.reactionTicks / 3 + c.rng.nextInt(4);            // long enough to actually turn the head that way
+        throwUntil = c.now + delay + 10;
+        Gear.hold(inv, slot);
+        c.forceAim(yawOf(dir0), pitchOf(dir0), (int) delay + 3);                 // looks in the direction it is about to throw
+        later(delay, () -> {
+            if (!c.me.isValid()) return;
+            Vector dir = Ballistics.solve(c.me.getEyeLocation().toVector(), target, 1.5, 0.03, 0.99);
+            if (dir == null) { c.restoreWeaponLater(2); return; }
+            double err = c.prof.elite ? 0 : (1 - c.prof.skill) * 0.035 + (c.rng.nextDouble() < c.prof.mistake ? 0.12 : 0);   // now and then a bad throw
+            dir.add(new Vector((c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err)).normalize();
+            c.forceAim(yawOf(dir), pitchOf(dir), 3);
+            c.me.launchProjectile(EnderPearl.class, dir.clone().multiply(1.5));
+            Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
+            c.me.setCooldown(Material.ENDER_PEARL, 20);
+            c.me.swingMainHand();
+            c.restoreWeaponLater(12);
+        });
+    }
+
+    /** Fallback: a server-side NPC may not get teleported by vanilla pearl code, so do it (with the 5 damage) if needed. */
+    void pearlLanded(Location at, Projectile pearl) {
+        final Player p = c.me;
+        if (p == null) return;
+        final Location dest = at.clone().add(0, 0.1, 0);
+        later(1, () -> {
+            if (!p.isValid()) return;
+            if (p.getWorld() == dest.getWorld() && p.getLocation().distance(dest) < 4.5) return;     // vanilla already teleported us
+            Location safe = dest.clone();
+            for (int i = 0; i < 3 && !safe.getBlock().isPassable(); i++) safe.add(0, 1, 0);
+            safe.setYaw(p.getLocation().getYaw());
+            safe.setPitch(p.getLocation().getPitch());
+            c.brain.npc().teleport(safe, PlayerTeleportEvent.TeleportCause.ENDER_PEARL);
+            p.damage(Combat.cfg("pearl-damage", 5));
+            p.getWorld().playSound(safe, "entity.player.teleport", SoundCategory.PLAYERS, 1f, 1f);
+            if (pearl.isValid()) pearl.remove();
+        });
+    }
+
+    // ------------------------------------------------------------------ bow
+    void ranged() {
+        Player p = c.me;
+        long now = c.now;
+        PlayerInventory inv = p.getInventory();
+        if (c.target == null || Gear.count(inv, Weapons::isArrow) == 0) { cancelDraw(); return; }
+        double dist = Combat.dist(p, c.target);
+        if (dist < 5.0 || !c.visible) { cancelDraw(); return; }                     // too close: weapon choice goes back to melee
+        if (!drawing) {
+            if (now < nextShot) return;
+            drawing = true;
+            drawStart = now;
+            drawTicks = 16 + c.rng.nextInt(7);
+            if (!AnimUtil.setUsingHeldItem(c.brain.npc(), true)) AnimUtil.play(p, "START_USE_MAINHAND_ITEM");
+            return;
+        }
+        if (now - drawStart >= drawTicks) shoot();
+    }
+
+    private void cancelDraw() {
+        if (!drawing) return;
+        drawing = false;
+        AnimUtil.setUsingHeldItem(c.brain.npc(), false);
+        AnimUtil.play(c.me, "STOP_USE_ITEM");
+    }
+
+    private void shoot() {
+        Player p = c.me;
+        long now = c.now;
+        double power = Math.min(1.0, (now - drawStart) / 20.0), speed = 3.0 * power;
+        drawing = false;
+        AnimUtil.setUsingHeldItem(c.brain.npc(), false);
+        AnimUtil.play(p, "STOP_USE_ITEM");
+        Vector eye = p.getEyeLocation().toVector();
+        double flight = Combat.dist(p, c.target) / Math.max(0.5, speed * 0.85);
+        Vector lead = c.targetVel().multiply(flight * (0.4 + 0.6 * c.prof.skill));
+        Vector aim = c.target.getLocation().toVector().add(new Vector(0, c.target.getHeight() * 0.65, 0)).add(lead);
+        Vector dir = Ballistics.solve(eye, aim, speed, 0.05, 0.99);
+        nextShot = now + 14 + c.rng.nextInt(16) + (int) ((1 - c.prof.skill) * 14);
+        if (dir == null) return;
+        double spread = c.prof.elite ? 0.0 : (1 - c.prof.skill) * 0.05 + 0.008;
+        dir.add(new Vector((c.rng.nextDouble() - 0.5) * spread, (c.rng.nextDouble() - 0.5) * spread, (c.rng.nextDouble() - 0.5) * spread)).normalize();
+        Arrow a = p.launchProjectile(Arrow.class, dir.multiply(speed));
+        a.setCritical(power >= 0.99);
+        a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        int s = Gear.findSlot(p.getInventory(), Weapons::isArrow);
+        if (s >= 0) Gear.consume(p.getInventory(), s, 1);
+    }
+
+    // ------------------------------------------------------------------ bridging
+    boolean tryBridgeOrPearl(Location goal) {
+        long now = c.now;
+        if (bridging) { bridgeTick(); return true; }
+        if (now >= reachCheckAt) { reachCheckAt = now + 30 + c.rng.nextInt(20); reachable = c.brain.canReach(goal); }
+        if (reachable) return false;
+        if (tryEscapeTrap()) return true;                                      // stuck in a hole / cave pocket: wind charge or pearl out
+        PlayerInventory inv = inv();
+        double dist = c.me.getLocation().distance(goal);
+        boolean riskOk = hpFrac() > c.prof.retreatAt + 0.15 && now - c.lastHurtTick > 40;
+        if (c.prof.has(0.3) && Gear.count(inv, Gear::placeable) >= 6 && riskOk && dist < 40 && c.rng.nextDouble() < 0.35 + 0.5 * c.prof.skill) {
+            Location edge = findGapEdge(c.me.getLocation(), goal);
+            if (edge != null) {
+                if (c.me.getLocation().distance(edge) > 1.8) {
+                    Navigator nav = c.brain.navigator();
+                    nav.getLocalParameters().distanceMargin(0.8);
+                    nav.setTarget(edge);
+                    return true;
+                }
+                startBridge(goal);
+                return true;
+            }
+        }
+        return tryPearlTo(goal);
+    }
+
+    private Location groundNear(World w, int bx, int bz, int y0) {
+        int[] order = {0, -1, -2, -3, 1};
+        for (int dy : order) {
+            int y = y0 + dy;
+            Block floor = w.getBlockAt(bx, y - 1, bz), feet = floor.getRelative(BlockFace.UP), head = feet.getRelative(BlockFace.UP);
+            if (floor.getType().isSolid() && feet.isPassable() && head.isPassable()) return new Location(w, bx + 0.5, y, bz + 0.5);
+        }
+        return null;
+    }
+
+    /** Walks the straight line to the goal: where does ground stop, and does it resume on the other side? */
+    private Location findGapEdge(Location from, Location goal) {
+        World w = from.getWorld();
+        Vector d = goal.toVector().subtract(from.toVector()).setY(0);
+        double len = d.length();
+        if (len < 3) return null;
+        d.normalize();
+        Location lastGround = null, edge = null;
+        for (double s = 0; s <= Math.min(len, 40); s += 1.0) {
+            int bx = (int) Math.floor(from.getX() + d.getX() * s), bz = (int) Math.floor(from.getZ() + d.getZ() * s);
+            if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return null;
+            Location g = groundNear(w, bx, bz, from.getBlockY());
+            if (g != null) {
+                if (edge != null) return edge;                                          // ground resumes after the gap: bridgeable
+                lastGround = g;
+            } else if (edge == null && lastGround != null) edge = lastGround;
+        }
+        return null;
+    }
+
+    private void startBridge(Location goal) {
+        Vector d = goal.toVector().subtract(c.me.getLocation().toVector()).setY(0);
+        bridgeDir = Math.abs(d.getX()) > Math.abs(d.getZ()) ? new Vector(Math.signum(d.getX()), 0, 0) : new Vector(0, 0, Math.signum(d.getZ()));
+        bridgeGoal = goal.clone();
+        bridging = true;
+        bridgePlaced = 0;
+        placed.clear();
+        bridgeStartAt = c.now;
+        bridgeNext = c.now + 4;
+        bridgeReachAt = c.now + 25;
+        c.brain.setManualSneak(true);
+    }
+
+    private void stopBridge() {
+        bridging = false;
+        c.brain.setManualSneak(false);
+        c.restoreWeaponLater(4);
+    }
+
+    void bridgeTick() {
+        Player p = c.me;
+        long now = c.now;
+        PlayerInventory inv = p.getInventory();
+        if (c.target == null || now - c.lastHurtTick < 12 || hpFrac() < 0.35 || bridgePlaced >= 48 || Gear.placeableSlot(inv) < 0 || now - bridgeStartAt > 20 * 45) { stopBridge(); return; }
+        if (now >= bridgeReachAt) {
+            bridgeReachAt = now + 25;
+            if (c.brain.canReach(c.target.getLocation())) { stopBridge(); return; }          // a path exists now: stop building
+        }
+        int dx = (int) Math.signum(bridgeDir.getX()), dz = (int) Math.signum(bridgeDir.getZ());
+        Block below = p.getLocation().getBlock().getRelative(BlockFace.DOWN);
+        Block ahead = below.getRelative(dx, 0, dz);
+        c.forceAim(yawOf(bridgeDir), 78f, 2);                                                  // looks down the bridge like a real bridger
+        if (!ahead.getType().isSolid()) {
+            if (now >= bridgeNext) {
+                int slot = Gear.placeableSlot(inv);
+                Gear.hold(inv, slot);
+                ItemStack held = inv.getItemInMainHand();
+                if (Gear.isAir(held)) return;
+                ahead.setType(held.getType());
+                Gear.consume(inv, inv.getHeldItemSlot(), 1);
+                p.swingMainHand();
+                sound(ahead);
+                placed.add(ahead);
+                Cleanup.track(ahead, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
+                bridgePlaced++;
+                bridgeNext = now + 5 + c.rng.nextInt(4) + (int) ((1 - c.prof.skill) * 5);
+            }
+        } else {
+            if (bridgePlaced > 0 && !placed.contains(ahead)) { stopBridge(); return; }          // reached natural ground on the other side
+            Vector v = p.getVelocity();
+            v.setX(dx * 0.1);
+            v.setZ(dz * 0.1);
+            p.setVelocity(v);
+        }
+    }
+
+    // ------------------------------------------------------------------ aiming helpers
+    private boolean aimedAt(Vector point, double tolDeg) {
+        Vector d = point.clone().subtract(c.me.getEyeLocation().toVector());
+        if (d.lengthSquared() < 0.01) return true;
+        d.normalize();
+        float wantPitch = pitchOf(d);
+        float dy = Math.abs(HeadUtil.wrap(yawOf(d) - c.yaw)), dp = Math.abs(wantPitch - c.pitch);
+        if (Math.abs(wantPitch) > 70) dy = 0;                                  // looking (almost) straight down/up: yaw doesn't matter
+        return dy <= tolDeg && dp <= tolDeg;
+    }
+
+    /** Turn towards a point; the action only happens once the head really points there (gives up if it never lines up). */
+    private void aimThen(Vector point, int ticksLeft, Runnable action) {
+        if (!c.me.isValid()) return;
+        Vector d = point.clone().subtract(c.me.getEyeLocation().toVector());
+        if (d.lengthSquared() > 0.01) { d.normalize(); c.forceAim(yawOf(d), pitchOf(d), 4); }
+        if (aimedAt(point, 14)) { action.run(); return; }
+        if (ticksLeft <= 0) return;
+        later(2, () -> aimThen(point, ticksLeft - 2, action));
+    }
+
+    private static boolean hasSupport(Block b) {
+        for (BlockFace f : new BlockFace[]{BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST, BlockFace.UP})
+            if (b.getRelative(f).getType().isSolid()) return true;
+        return false;
+    }
+
+    private static boolean lavaNear(Block b) {
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++)
+            if (b.getRelative(dx, dy, dz).getType() == Material.LAVA) return true;
+        return false;
+    }
+
+    /** Lava, fire, a cliff or the void within the next few blocks in the direction the NPC is walking? */
+    boolean hazardAhead() {
+        Location l = c.me.getLocation();
+        World w = l.getWorld();
+        Vector d = Combat.dirOf(l.getYaw(), 0).setY(0);
+        if (d.lengthSquared() < 1e-4) return false;
+        d.normalize();
+        for (int s = 1; s <= 4; s++) {
+            int x = (int) Math.floor(l.getX() + d.getX() * s), z = (int) Math.floor(l.getZ() + d.getZ() * s), y = l.getBlockY();
+            if (!w.isChunkLoaded(x >> 4, z >> 4)) return true;
+            Material feet = w.getBlockAt(x, y, z).getType(), below = w.getBlockAt(x, y - 1, z).getType();
+            if (feet == Material.LAVA || feet == Material.FIRE || feet == Material.SOUL_FIRE || below == Material.LAVA || below == Material.MAGMA_BLOCK) return true;
+            if (s >= 2) {
+                boolean ground = false;
+                for (int i = 1; i <= 5 && !ground; i++) {
+                    Block g = w.getBlockAt(x, y - i, z);
+                    ground = g.getType().isSolid() || (g.isLiquid() && g.getType() != Material.LAVA);
+                }
+                if (!ground) return true;                                      // cliff or void
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ opening a gap (instead of backing up forever)
+    void createGap(double dist, double frac) {
+        long now = c.now;
+        if (now < gapCd || throwing() || healing) return;
+        gapCd = now + 25 + c.rng.nextInt(25);
+        PlayerInventory inv = inv();
+        boolean pearl = c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
+                && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
+        boolean wind = c.prof.has(0.4) && now >= windCd && c.me.getCooldown(Material.WIND_CHARGE) <= 0 && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
+        boolean lunge = c.prof.has(0.7) && now >= lungeCd && Weapons.bestSlot(inv, Weapons.Kind.SPEAR) >= 0;   // pros: lunge swap out of trouble
+        if (!pearl && !wind && !lunge) return;                                 // nothing to open a gap with: Combat fights on defensively instead
+        boolean low = frac <= c.prof.healAt + 0.1;
+        if (c.rng.nextDouble() >= Math.min(0.95, (0.25 + (1 - frac) * 0.6) * Math.min(1.5, c.prof.utility * 1.6))) return;
+        double pw = pearl ? c.prof.pearlAff * (low ? 1.4 : 1.0) : 0, ww = wind ? c.prof.windAff : 0, lw = lunge ? 0.9 : 0;   // every NPC weighs it differently
+        double r = c.rng.nextDouble() * (pw + ww + lw);
+        if (r < pw) {
+            Location spot = escapeSpot();
+            if (spot != null) { throwPearl(spot); c.gapUntil = now + 60; return; }
+            if (!wind && !lunge) return;
+        }
+        Vector me = c.me.getLocation().toVector();
+        Vector toE = c.target.getLocation().toVector().subtract(me).setY(0);
+        if (toE.lengthSquared() < 0.01) return;
+        toE.normalize();
+        if (r >= pw + ww && lunge) { lungeAway(toE); c.gapUntil = now + 40; return; }
+        if (!wind) return;
+        if (c.rng.nextDouble() < 0.5) launchWind(new Vector(me.getX(), me.getY() - 0.2, me.getZ()));                                // straight up: out of reach
+        else launchWind(new Vector(me.getX() + toE.getX() * 1.1, me.getY() - 0.1, me.getZ() + toE.getZ() * 1.1));                   // backwards
+        c.gapUntil = now + 50;
+    }
+
+    /** Spear Lunge swap: turn away from the enemy, lunge out of reach, then swap back to the normal weapon. */
+    private void lungeAway(Vector toEnemy) {
+        PlayerInventory inv = inv();
+        int spear = Weapons.bestSlot(inv, Weapons.Kind.SPEAR);
+        if (spear < 0) return;
+        lungeCd = c.now + 100;
+        final Vector away = toEnemy.clone().multiply(-1);
+        long delay = 3 + c.prof.reactionTicks / 4;
+        throwUntil = c.now + delay + 8;
+        Gear.hold(inv, spear);
+        c.forceAim(yawOf(away), -3f, (int) delay + 2);                           // faces the way it is about to lunge
+        later(delay, () -> {
+            if (!c.me.isValid()) return;
+            c.me.swingMainHand();
+            c.lunge(away, 1.0);
+            c.restoreWeaponLater(3);                                             // the swap back
+        });
+    }
+
+    void cuePotions(long at) { potCueAt = at; }
+
+    // ------------------------------------------------------------------ potions and golden apples when it is safe
+    private int buffSlot() {
+        int sp = buffSlotOf(Material.SPLASH_POTION);                             // splash potions until they run out,
+        return sp >= 0 ? sp : buffSlotOf(Material.POTION);                       // then drinkable ones
+    }
+
+    private int buffSlotOf(Material mat) {
+        return Gear.findSlot(inv(), it -> {
+            if (it.getType() != mat || !(it.getItemMeta() instanceof PotionMeta pm) || pm.getBasePotionType() == null) return false;
+            PotionType pt = pm.getBasePotionType();
+            String n = pt.name();
+            if (n.contains("HEALING")) return false;
+            boolean buff = n.contains("STRENGTH") || n.contains("SWIFTNESS") || n.contains("FIRE_RESISTANCE") || n.contains("REGENERATION")
+                    || n.contains("LEAPING") || n.contains("WATER_BREATHING") || n.contains("SLOW_FALLING");
+            if (!buff) return false;
+            List<PotionEffect> fx = pt.getPotionEffects();
+            return !fx.isEmpty() && !c.me.hasPotionEffect(fx.get(0).getType());            // only if it doesn't have that effect yet
+        });
+    }
+
+    private void topUp() {
+        long now = c.now;
+        Player p = c.me;
+        PlayerInventory inv = inv();
+        // potted up because an enemy came near? then go for it right after the last potion
+        if (potEngage != null && !healing && !throwing() && (buffSlot() < 0 || now > consumeCd + 200)) {
+            Entity e = potEngage;
+            potEngage = null;
+            if (e.isValid() && !e.isDead()) c.alertTarget(e);
+        }
+        boolean cued = potCueAt > 0 && now >= potCueAt;
+        if (!cued && now % 10 != c.brain.npc().getId() % 10) return;              // staggered: cheap with 100 NPCs
+        if (healing || throwing() || bridging || falling || c.shieldUp || drawing) return;
+        if (c.state == Combat.State.HEAL || c.state == Combat.State.RETREAT) return;
+
+        // 1) potions: ONLY in combat or when an enemy is near. Splash first, drinkable once those are gone. Works while walking.
+        Entity hostile = c.target != null ? c.target : c.nearestHostile(Combat.cfg("pot-range", 120));
+        if (hostile != null && (cued || now >= consumeCd) && Combat.dist(p, hostile) > 8) {
+            int pot = buffSlot();
+            if (pot >= 0) {
+                if (c.target == null && !cued && plugin().brains().potCue(c, hostile)) return;   // the whole team pots up at (almost) the same time
+                if (cued || c.rng.nextDouble() < 0.5 * c.prof.potAff) {
+                    potCueAt = 0;
+                    if (c.target == null) potEngage = hostile;
+                    startConsume(pot);
+                    consumeCd = healEnd + 20 + c.rng.nextInt(40);                    // slowly: one potion at a time
+                    return;
+                }
+                consumeCd = now + 15;
+                return;
+            }
+        }
+        // 2) golden apples until health is full, once it hasn't been hit for 4 s
+        if (now < consumeCd || now - c.lastHurtTick < 80) return;
+        if (c.target != null && c.visible && Combat.dist(p, c.target) < 10) return;
+        int gap = Gear.findSlot(inv, Material.GOLDEN_APPLE);
+        if (gap < 0) return;
+        boolean hurt = p.getHealth() < p.getMaxHealth() * 0.98;
+        boolean preAbsorb = c.prof.has(0.7) && c.target != null && p.getAbsorptionAmount() <= 0.1 && Gear.count(inv, Material.GOLDEN_APPLE) >= 2;   // pros top up absorption before a fight
+        boolean waste = !hurt && c.rng.nextDouble() < c.prof.mistake * 0.01;     // beginners occasionally waste one
+        if (hurt || preAbsorb || waste) { startConsume(gap); consumeCd = healEnd + 40 + c.rng.nextInt(40); }
+    }
+
+    // ------------------------------------------------------------------ swimming: breath meter, respiration, when to surface
+    /** Depth strider level on the boots: cuts the water drag (swimming speed). */
+    int depthStrider() {
+        ItemStack boots = c.me.getInventory().getBoots();
+        Enchantment e = Enchantment.getByKey(NamespacedKey.minecraft("depth_strider"));
+        return boots == null || e == null ? 0 : boots.getEnchantmentLevel(e);
+    }
+
+    private int respiration(Player p) {
+        ItemStack helmet = p.getInventory().getHelmet();
+        Enchantment e = Enchantment.getByKey(NamespacedKey.minecraft("respiration"));
+        return helmet == null || e == null ? 0 : helmet.getEnchantmentLevel(e);
+    }
+
+    private void swimTick() {
+        Player p = c.me;
+        if (!p.isInWater()) { swimUp = false; swimIgnore = false; return; }
+        boolean submerged = p.getEyeLocation().getBlock().getType() == Material.WATER;
+        Vector v = p.getVelocity();
+        PotionEffectType wb = PotionEffectType.getByKey(NamespacedKey.minecraft("water_breathing"));
+        PotionEffectType conduit = PotionEffectType.getByKey(NamespacedKey.minecraft("conduit_power"));
+        boolean breathes = (wb != null && p.hasPotionEffect(wb)) || (conduit != null && p.hasPotionEffect(conduit));
+        double air = breathes ? 9999 : p.getRemainingAir() * (1 + respiration(p));       // respiration: the air lasts (level+1) times longer
+        int depth = 0;
+        for (Block b = p.getEyeLocation().getBlock(); depth < 24 && b.getType() == Material.WATER; b = b.getRelative(BlockFace.UP)) depth++;
+        double margin = c.prof.has(0.7) ? 25 : c.prof.has(0.4) ? 50 : 90;
+        double need = depth * 4.5 + margin;                                              // time to swim up + a safety margin
+        boolean fighting = c.target != null && Combat.dist(p, c.target) < 6 && hpFrac() > 0.5;
+        boolean surface = !breathes && submerged && air <= need * (fighting ? 0.8 : 1.0);   // breath first - unless a kill is right there
+        if (surface && !swimUp) { swimUp = true; swimIgnore = c.rng.nextDouble() < c.prof.mistake * 0.5 && air > 90; }   // beginners sometimes leave it too late
+        if (!surface) { swimUp = false; swimIgnore = false; }
+        if (swimIgnore && air > 40) surface = false;
+        if (surface) v.setY(Math.max(v.getY(), 0.2));                                    // swim up for air
+        else if (!submerged && v.getY() < 0.0) v.setY(0.03);                             // float at the surface
+        else if (submerged && c.target != null && c.target.getLocation().getY() > p.getLocation().getY() + 1) v.setY(Math.max(v.getY(), 0.12));
+        else if (submerged && fighting && c.prof.has(0.6) && c.target.getLocation().getY() >= p.getLocation().getY() - 0.5) v.setY(Math.max(v.getY(), 0.15));   // pros fight at the surface (air, and it is where the fight is)
+        if (c.target != null && !c.prof.has(0.4) && c.rng.nextDouble() < 0.5) v.setY(v.getY() + (c.rng.nextDouble() - 0.5) * 0.14);   // beginners flail around in the water
+        p.setVelocity(v);
+    }
+
+    // ------------------------------------------------------------------ chasing: ice (or any solid block) under the feet
+    boolean iceBoost() { return c.now < iceBoostUntil; }
+
+    void iceTick() {
+        Player p = c.me;
+        long now = c.now;
+        if (c.state != Combat.State.PURSUE) { iceDecided = false; return; }
+        PlayerInventory inv = inv();
+        if (!iceDecided) {
+            iceDecided = true;
+            iceRun = c.rng.nextDouble() < Math.min(0.95, Combat.cfg("ice-chance", 0.6) * c.prof.iceAff)
+                    && Gear.count(inv, Gear::ice) + Gear.count(inv, Gear::solidBlock) > 0;
+        }
+        if (!iceRun || now < iceNext || !c.grounded() || !c.brain.navigator().isNavigating()) return;
+        int slot = Gear.findSlot(inv, Gear::ice);
+        if (slot < 0) slot = Gear.findSlot(inv, Gear::solidBlock);                       // out of ice: any other solid block
+        if (slot < 0) { iceRun = false; return; }
+        Block under = p.getLocation().getBlock().getRelative(BlockFace.DOWN);
+        Material um = under.getType();
+        if (um == Material.ICE || um == Material.PACKED_ICE || um == Material.BLUE_ICE) { iceBoostUntil = now + 10; iceNext = now + 2; return; }
+        if (!(um.isSolid() || um.isAir())) return;
+        Material m = inv.getItem(slot).getType();
+        BlockData old = under.getBlockData();
+        under.setType(m);
+        Gear.consume(inv, slot, 1);
+        long ttl = (long) (Combat.cfg("cleanup-seconds", 60) * 20);
+        if (um.isAir()) Cleanup.track(under, ttl); else Cleanup.trackReplace(under, old, ttl);
+        sound(under);
+        iceBoostUntil = now + 12;
+        iceNext = now + 3 + c.rng.nextInt(3);                                            // spams a block every few ticks
+    }
+
+    // ------------------------------------------------------------------ trapped in a hole / cave: wind charge or pearl out
+    private boolean inPit() {
+        Location l = c.me.getLocation();
+        World w = l.getWorld();
+        int sides = 0;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] d : dirs) {
+            boolean wall = true;
+            for (int h = 0; h <= 2 && wall; h++) if (w.getBlockAt(l.getBlockX() + d[0], l.getBlockY() + h, l.getBlockZ() + d[1]).isPassable()) wall = false;
+            if (wall) sides++;
+        }
+        return sides >= 3;
+    }
+
+    private Location pearlOutSpot() {
+        Location here = c.me.getLocation();
+        Vector toward = c.target == null ? new Vector(c.rng.nextDouble() - 0.5, 0, c.rng.nextDouble() - 0.5)
+                : c.target.getLocation().toVector().subtract(here.toVector()).setY(0);
+        if (toward.lengthSquared() < 0.01) toward = new Vector(1, 0, 0);
+        toward.normalize();
+        for (int k = 0; k < 8; k++) {
+            Vector d = toward.clone().rotateAroundY((k % 2 == 0 ? 1 : -1) * (k / 2) * 0.5);
+            double dist = 7 + c.rng.nextInt(8);
+            Location spot = safeSpot(here.getWorld(), here.getX() + d.getX() * dist, here.getZ() + d.getZ() * dist, here.getBlockY() + 5);
+            if (spot != null && Ballistics.solve(c.me.getEyeLocation().toVector(), spot.toVector().add(new Vector(0, 0.3, 0)), 1.5, 0.03, 0.99) != null) return spot;
+        }
+        return null;
+    }
+
+    boolean tryEscapeTrap() {
+        long now = c.now;
+        if (now < trapCd || throwing() || !inPit()) return false;
+        trapCd = now + 80;
+        PlayerInventory inv = inv();
+        boolean wind = c.prof.has(0.4) && now >= windCd && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
+        boolean pearl = c.prof.has(0.35) && now >= pearlCd && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
+        if (wind && (!pearl || c.rng.nextDouble() < 0.6)) {
+            Location l = c.me.getLocation();
+            launchWind(new Vector(l.getX(), l.getY() - 0.2, l.getZ()));                  // straight up and out
+            return true;
+        }
+        if (pearl) {
+            Location spot = pearlOutSpot();
+            if (spot != null) { throwPearl(spot); return true; }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ movement helpers
+    /** Stops fighting movement from walking into lava, off cliffs, or into walls (jumping 1-block steps). */
+    Vector safeMove(Vector wish) {
+        if (wish.lengthSquared() < 1e-4) return wish;
+        Location here = c.me.getLocation();
+        World w = here.getWorld();
+        Vector n = wish.clone().normalize();
+        int nx = (int) Math.floor(here.getX() + n.getX() * 1.0), nz = (int) Math.floor(here.getZ() + n.getZ() * 1.0), y = here.getBlockY();
+        if (!w.isChunkLoaded(nx >> 4, nz >> 4)) return new Vector(0, 0, 0);
+        if (!Ground.underground(here) && Ground.underground(new Location(w, nx + 0.5, y, nz + 0.5)) && c.target != null && !Ground.underground(c.target.getLocation())) {
+            c.strafeDir = -c.strafeDir;                                         // won't wander down into a cave while the fight is up here
+            return new Vector(0, 0, 0);
+        }
+        Block feet = w.getBlockAt(nx, y, nz);
+        Material fm = feet.getType();
+        if (fm == Material.LAVA || fm == Material.FIRE || fm == Material.CACTUS || fm == Material.MAGMA_BLOCK || fm == Material.COBWEB || (c.shoreHold && fm == Material.WATER)) { c.strafeDir = -c.strafeDir; return new Vector(0, 0, 0); }
+        if (!feet.isPassable()) {
+            Block up = feet.getRelative(BlockFace.UP);
+            if (up.isPassable() && up.getRelative(BlockFace.UP).isPassable() && c.grounded()) c.hop();
+            else { c.strafeDir = -c.strafeDir; return new Vector(0, 0, 0); }
+        }
+        boolean ground = false;
+        for (int i = 1; i <= 4 && !ground; i++) {
+            Block g = w.getBlockAt(nx, y - i, nz);
+            ground = g.getType().isSolid() || g.isLiquid();
+        }
+        if (!ground && c.rng.nextDouble() > c.prof.mistake * 0.03) { c.strafeDir = -c.strafeDir; return new Vector(0, 0, 0); }   // won't step off a cliff (except by mistake)
+        return wish;
+    }
+
+    Location retreatGoal() {
+        List<Entity> al = plugin().brains().alliesNear(c, 25);
+        if (!al.isEmpty()) {
+            double x = 0, z = 0;
+            for (Entity e : al) { x += e.getLocation().getX(); z += e.getLocation().getZ(); }
+            Location any = al.get(0).getLocation();
+            return new Location(any.getWorld(), x / al.size(), any.getY(), z / al.size());
+        }
+        Location home = c.t.center();
+        return home != null && home.getWorld() == c.me.getWorld() && home.distance(c.me.getLocation()) < 60 ? home : null;
+    }
+
+    void returnHome() {
+        Location home = c.t.center();
+        if (home == null || c.me == null || home.getWorld() != c.me.getWorld() || home.distance(c.me.getLocation()) > 80) return;
+        Navigator nav = c.brain.navigator();
+        nav.getLocalParameters().speedModifier(1.0f);
+        nav.getLocalParameters().distanceMargin(2.0);
+        nav.getLocalParameters().range((float) Math.max(30.0, home.distance(c.me.getLocation()) * 1.5));
+        nav.setTarget(home);
+    }
+
+    // ------------------------------------------------------------------ attacking
+    private static java.lang.reflect.Method attackM;
+    private static boolean attackLooked;
+
+    /** Paper's Player#attack does the real thing (weapon damage, enchants, crits, sprint knockback). Reflection keeps compiling if it moves. */
+    boolean nativeAttack(Player p, Entity t) {
+        if (!attackLooked) {
+            attackLooked = true;
+            try { attackM = Player.class.getMethod("attack", Entity.class); } catch (Throwable ex) { attackM = null; }
+        }
+        try {
+            if (attackM != null) { attackM.invoke(p, t); return true; }
+        } catch (Throwable ex) { attackM = null; }
+        if (t instanceof org.bukkit.entity.Damageable d) { d.damage(Weapons.fallbackDamage(p.getInventory().getItemInMainHand()), p); return true; }
+        return false;
+    }
+
+    static boolean attackAvailable() {
+        try { Player.class.getMethod("attack", Entity.class); return true; } catch (Throwable ex) { return false; }
+    }
+}

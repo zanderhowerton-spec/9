@@ -1,0 +1,65 @@
+package dev.npclife;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+
+/** Finds a standable spot (solid floor, two free blocks above) in a column. */
+final class Ground {
+    static Location standable(World w, double x, double z, int y0) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return null;
+        int[] order = {0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6};
+        for (int dy : order) {
+            int y = y0 + dy;
+            if (y < w.getMinHeight() + 1 || y > w.getMaxHeight() - 3) continue;
+            Block floor = w.getBlockAt(bx, y - 1, bz), feet = w.getBlockAt(bx, y, bz), head = w.getBlockAt(bx, y + 1, bz);
+            if (!floor.getType().isSolid() || !feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
+            return new Location(w, bx + 0.5, y, bz + 0.5);
+        }
+        return null;
+    }
+
+    static boolean underground(Location l) {
+        return l.getBlockY() < l.getWorld().getHighestBlockYAt(l) - 5;
+    }
+
+    /** Like standable(), but never next to lava/fire, and not deep underground (caves) unless allowCave. */
+    static Location safe(World w, double x, double z, int y0, boolean allowCave) {
+        Location l = standable(w, x, z, y0);
+        if (l == null) return null;
+        int bx = l.getBlockX(), by = l.getBlockY(), bz = l.getBlockZ();
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            if (!w.isChunkLoaded((bx + dx) >> 4, (bz + dz) >> 4)) continue;
+            for (int dy = -2; dy <= 1; dy++) {
+                Material m = w.getBlockAt(bx + dx, by + dy, bz + dz).getType();
+                if (m == Material.LAVA || m == Material.FIRE || m == Material.SOUL_FIRE || m == Material.MAGMA_BLOCK) return null;
+            }
+        }
+        if (!allowCave && underground(l)) return null;
+        return l;
+    }
+
+    /**
+     * A spot for a crowd member: solid floor, a 3x3 footprint that is 3 blocks tall and completely free (at least 2 blocks of air
+     * around the NPC, nothing cramped), no water or lava in or under that footprint, and no lava nearby.
+     */
+    static Location crowdSpot(World w, double x, double z, int y0) {
+        Location l = standable(w, x, z, y0);
+        if (l == null) return null;
+        int bx = l.getBlockX(), by = l.getBlockY(), bz = l.getBlockZ();
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+            if (!w.isChunkLoaded((bx + dx) >> 4, (bz + dz) >> 4)) return null;
+            boolean inner = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+            for (int dy = -1; dy <= 3; dy++) {
+                Block b = w.getBlockAt(bx + dx, by + dy, bz + dz);
+                Material m = b.getType();
+                if (m == Material.LAVA || m == Material.FIRE || m == Material.SOUL_FIRE || m == Material.MAGMA_BLOCK) return null;
+                if (inner && dy == -1 && b.isLiquid()) return null;                      // water/lava under the footprint
+                if (inner && dy >= 0 && dy <= 2 && (!b.isPassable() || b.isLiquid())) return null;   // 3x3x3 of free air around it
+            }
+        }
+        return l;
+    }
+}
