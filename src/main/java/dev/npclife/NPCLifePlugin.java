@@ -87,6 +87,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        CombatLog.stopAll();
         if (march != null) march.stopAll();
         if (speech != null) speech.stop(null);
         if (recorder != null) recorder.stop();

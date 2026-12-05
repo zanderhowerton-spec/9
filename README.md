@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.2.jar
+    mvn package            # -> target/NPCLife-0.9.3.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.2.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.3.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,14 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.3
+* No "stun" (shield double-click): after an axe hits a raised shield, the next hit waits for a normal cooldown and no swap-hit happens for 0.5 s.
+* Never walks backwards while looking at the opponent: moving away always means facing away (no glancing back); too close = strafe; no S-taps.
+* Simulated ping (`combat.ping-ms`, default 20): swings and perception arrive late by that much on average (a tick is 50 ms, so at 20 ms ~40% are one tick late).
+* De-aggro: the disengage starts from up to 9 blocks, and high tiers always pearl/wind/lunge out when they de-aggro.
+* Fight recorder: `/npcx combat log on` (selected NPCs) writes every state change, swing (hit/miss/crit), hit taken, heal, pearl, wind charge, shield and
+  a once-a-second status line to `plugins/NPCLife/fightlogs/`. `/npcx combat log off` closes it.
 
 ## New in 0.9.2 - exchanges, spacing, staying healthy
 * No more backpedalling into free hits: to make space they turn and sprint away (glancing back now and then); cornered, they trade instead.

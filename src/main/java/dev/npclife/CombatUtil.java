@@ -121,7 +121,7 @@ final class CombatUtil {
         long now = c.now;
         if (c.state == Combat.State.HEAL && !healing && now >= healCd) startHeal();
         if (healing || throwing() || c.shieldUp) return;                 // shielding: movement only, nothing else
-        if (c.state == Combat.State.RETREAT && dist < 6) createGap(dist, frac);
+        if (c.state == Combat.State.RETREAT && dist < 9) createGap(dist, frac);
         tryWeb(dist, frac);
         tryWind(dist, frac);
         tryPearl(dist, frac);
@@ -201,6 +201,8 @@ final class CombatUtil {
         PlayerInventory inv = inv();
         if (s < 0 || healing) return;
         if (Gear.isAir(inv.getItem(s))) return;
+        c.log("USE " + inv.getItem(s).getType() + " hp=" + Combat.fmt(c.me.getHealth()) + " food=" + c.me.getFoodLevel() + " sat=" + Combat.fmt(c.me.getSaturation())
+                + " enemy-dist=" + (c.target == null ? "-" : Combat.fmt(Combat.dist(c.me, c.target))));
         c.lowerShield();
         Gear.hold(inv, s);
         healHeldSlot = inv.getHeldItemSlot();
@@ -645,6 +647,7 @@ final class CombatUtil {
             dir.normalize();
             c.forceAim(yawOf(dir), pitchOf(dir), 3);
             c.me.launchProjectile(WindCharge.class, dir.clone().multiply(1.5));
+            c.log("WIND CHARGE (airborne=" + !c.grounded() + ")");
             throwSound("entity.wind_charge.throw");
             Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
             c.me.setCooldown(Material.WIND_CHARGE, 10);
@@ -755,6 +758,7 @@ final class CombatUtil {
             dir.add(new Vector((c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err)).normalize();
             c.forceAim(yawOf(dir), pitchOf(dir), 3);
             c.me.launchProjectile(EnderPearl.class, dir.clone().multiply(1.5));
+            c.log("PEARL thrown (state=" + c.state + ")");
             throwSound("entity.ender_pearl.throw");
             Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
             c.me.setCooldown(Material.ENDER_PEARL, 20);
@@ -1014,7 +1018,7 @@ final class CombatUtil {
         boolean lunge = c.prof.has(0.7) && now >= lungeCd && Weapons.bestSlot(inv, Weapons.Kind.SPEAR) >= 0;   // pros: lunge swap out of trouble
         if (!pearl && !wind && !lunge) return;                                 // nothing to open a gap with: Combat fights on defensively instead
         boolean low = frac <= c.prof.healAt + 0.1;
-        if (c.rng.nextDouble() >= Math.min(0.95, (0.25 + (1 - frac) * 0.6) * Math.min(1.5, c.prof.utility * 1.6))) return;
+        if (!c.prof.has(0.75) && c.rng.nextDouble() >= Math.min(0.95, (0.25 + (1 - frac) * 0.6) * Math.min(1.5, c.prof.utility * 1.6))) return;   // high tiers always make the gap when they de-aggro
         double pw = pearl ? c.prof.pearlAff * (low ? 1.4 : 1.0) : 0, ww = wind ? c.prof.windAff * 0.5 : 0, lw = lunge ? 0.9 : 0;   // every NPC weighs it differently
         double r = c.rng.nextDouble() * (pw + ww + lw);
         if (r < pw) {

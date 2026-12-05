@@ -81,6 +81,7 @@ final class Combat {
     private long pcritUntil, deflectUntil, noKbUntil, aggroUntil, lastHitTaken, targetShieldBackAt;
     private int hitsTaken;
     private boolean sprintResetFirst, hsPlan;
+    private long noSwapUntil, pendingSwingAt = -1;
     private long nextGlanceBack, glanceBackUntil, hsFor = -1;
     private long sprintGroundSince = -1;
     private boolean chargeJump, movedFast;
@@ -232,7 +233,15 @@ final class Combat {
         else if (dist > 9) next = farDecision(dist, frac);
         else next = State.ENGAGE;
         if (target == null) return;                          // gave up inside farDecision
-        if (next != state) { if (next == State.ENGAGE) prefUntil = 0; state = next; }
+        if (next != state) {
+            log("STATE " + state + " -> " + next + " hp=" + fmt(frac * 20) + " target-hp=" + fmt(tFrac * 20) + " dist=" + fmt(dist)
+                    + (next == State.HEAL ? " (heal)" : next == State.RETREAT ? " (retreat: healAt=" + fmt(prof.healAt) + " aggro=" + (now < aggroUntil) + ")" : ""));
+            if (next == State.ENGAGE) prefUntil = 0;
+            state = next;
+        }
+        if (now % 20 < prof.thinkTicks) log("TICK hp=" + fmt(me.getHealth()) + "+" + fmt(me.getAbsorptionAmount()) + " food=" + me.getFoodLevel()
+                + " sat=" + fmt(me.getSaturation()) + " target-hp=" + fmt(tFrac * 20) + " dist=" + fmt(dist) + " state=" + state + " combo=" + combo
+                + " shield=" + shieldUp + (tHealing ? " TARGET-HEALING" : ""));
         if (airGuard && tHigh && hasShield && !shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && dist < 14 && rng.nextDouble() < 0.3) {
             shieldReactAt = now + 2 + rng.nextInt(6);        // guards the spot with the shield instead of standing under the flyer
             shieldReactHold = 14 + rng.nextInt(22);
@@ -389,7 +398,7 @@ final class Combat {
         else {
             Vector at;
             if (visible || lastKnown == null) {
-                at = lagged(prof.reactionTicks).clone().add(new Vector(0, target.getHeight() * 0.62, 0));
+                at = lagged(prof.reactionTicks + pingTicks()).clone().add(new Vector(0, target.getHeight() * 0.62, 0));
                 if (prof.elite) at.add(targetVel().multiply(prof.reactionTicks + 1));      // apex leads the target perfectly
             }
             else at = lastKnown.toVector().add(new Vector(0, 1.0, 0));
@@ -491,7 +500,7 @@ final class Combat {
         if (critPlan && grounded() && now >= nextAttack - 7 && now < nextAttack - 2 && hopFor != nextAttack) { hopFor = nextAttack; hop(); }
         boolean early = !prof.elite && !ready && now >= nextAttack - 4 && rng.nextDouble() < (1 - prof.skill) * 0.10;     // impatient swing: weak hit
         if (!ready && !early) {
-            if (prof.has(0.7) && now < nextAttack - 3) cooldownSwap(k);                   // pros: lunge swap - hit with whatever is already charged
+            if (prof.has(0.7) && now < nextAttack - 3 && now >= noSwapUntil) cooldownSwap(k);   // pros: lunge swap - hit with whatever is already charged
             return;
         }
         // hit selecting: skilled players pounce right after the opponent swings (their weapon is recharging)
@@ -511,7 +520,25 @@ final class Combat {
             rolledFor = nextAttack;
             if (rng.nextDouble() < prof.mistake * 0.6) { nextAttack = now + 4 + rng.nextInt(9); rolledFor = nextAttack; return; }
         }
-        swing(held, d, reach);
+        if (pendingSwingAt >= 0 && now > pendingSwingAt + 2) pendingSwingAt = -1;     // stale (target left reach meanwhile)
+        int lag = pingTicks();
+        if (lag <= 0) { swing(held, d, reach); return; }
+        if (pendingSwingAt < 0) { pendingSwingAt = now + lag; return; }        // the click reaches the server a moment later
+        if (now >= pendingSwingAt) { pendingSwingAt = -1; swing(held, d, reach); }
+    }
+
+    boolean logOn;
+
+    void log(String line) { if (logOn && me != null) CombatLog.write(brain.npc(), now, line); }
+
+    static String fmt(double v) { return String.format(java.util.Locale.ROOT, "%.1f", v); }
+
+    /** Simulated ping (combat.ping-ms, default 20): delay in whole ticks, rounded randomly so the average matches the ms value. */
+    int pingTicks() {
+        double ms = cfg("ping-ms", 20);
+        if (ms <= 0) return 0;
+        int base = (int) (ms / 50.0);
+        return base + (rng.nextDouble() < (ms - base * 50.0) / 50.0 ? 1 : 0);
     }
 
     /** The jab's Lunge: a burst of forward speed. */
@@ -583,32 +610,24 @@ final class Combat {
                 + (airborne(target) ? 0.06 : 0) + (airborne(me) ? 0.05 : 0) + (target.isInWater() ? 0.08 : 0));   // a swimmer has a smaller hitbox
         miss = Math.min(0.6, miss * cfg("miss-scale", 1.0));
         boolean eliteHit = prof.elite && d <= reach + 0.05 && Los.clearForAttack(me, target);   // apex: perfect aim - a swing in reach always connects
-        if (!eliteHit && (prof.elite || !geometric || rng.nextDouble() < miss)) { combo = 0; return; }
+        if (!eliteHit && (prof.elite || !geometric || rng.nextDouble() < miss)) { combo = 0; log("SWING miss d=" + fmt(d) + (geometric ? " (rolled miss)" : " (aim/reach/blocked)")); return; }
         boolean crit = critPlan && !me.isOnGround() && me.getFallDistance() > 0f;
         if (crit) brain.setManualSprint(false);                                     // sprinting cancels a crit
         else if (prof.has(0.3) && !me.isSprinting() && rng.nextDouble() < 0.6 + prof.skill * 0.3) brain.setManualSprint(true);   // sprint hit: extra knockback
         util.nativeAttack(me, target);
+        log("HIT " + Weapons.kind(held) + (crit ? " CRIT" : "") + (me.isSprinting() ? " sprint" : "") + " d=" + fmt(d) + " combo=" + (combo + 1)
+                + (blocking(target) ? " (into shield)" : ""));
         lastHitTick = now;
         combo++;
         confidence = clamp01(confidence + 0.025);
         if (crit && prof.has(0.75)) noKbUntil = now + 8;                            // no-KB crit: keep walking into them for the follow-up
-        if (sprintResetFirst) { sprintResetFirst = false; backoffUntil = now + 10; }      // knocked them away: now back off and heal
-        if (Weapons.kind(held) == Weapons.Kind.AXE && prof.has(0.7) && blocking(target)) {
-            final Entity victim = target;                                           // axe -> sword "stun": shield is down, hit again right away with the sword
-            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> {
-                if (me == null || !me.isValid() || target != victim || !shieldDisabled(victim)) return;
-                targetShieldBackAt = now + 100;
-                int sw = Weapons.bestSlot(me.getInventory(), Weapons.Kind.SWORD);
-                if (sw < 0) return;
-                Gear.hold(me.getInventory(), sw);
-                lastSwitch = now;
-                itemSwapUntil = now;
-                nextAttack = Math.max(now, readyAt.getOrDefault(Weapons.Kind.SWORD, 0L));
-                critPlanFor = -1;
-            }, 1L);
+        if (sprintResetFirst) { sprintResetFirst = false; retreatUntil = now + 30; gapUntil = now + 30; }   // knocked them away: now turn and run, then heal
+        if (Weapons.kind(held) == Weapons.Kind.AXE && blocking(target)) {
+            // axe on a raised shield: no "stun" double-click - the follow-up waits for a normal weapon cooldown
+            noSwapUntil = now + 10;
+            targetShieldBackAt = now + 100;
         }
         boolean holdCombo = (prof.has(0.6) && combo >= (prof.has(0.75) ? 1 : 2)) || now < noKbUntil || now < aggroUntil;   // in a combo / aggro: stay on them, keep the pressure
-        if (prof.has(0.45) && !prof.has(0.75) && !holdCombo && rng.nextDouble() < 0.25) backoffUntil = now + 3 + rng.nextInt(4);   // S-tap (average players)
         if (prof.has(0.6) && rng.nextDouble() < 0.5) strafeDir = -strafeDir;       // left-right strafing after the hit
         if (prof.has(0.3) && !crit) wtapUntil = now + 2;                           // W-tap: release sprint for a moment to reset it
     }
@@ -681,6 +700,7 @@ final class Combat {
 
     void raiseShield(int hold) {
         if (now < shieldDisabledUntil || me.getCooldown(Material.SHIELD) > 0) return;     // simulated shield cooldown: can't be raised
+        log("SHIELD up for " + hold + " ticks");
         shieldUp = true;
         shieldUntil = now + hold;
         MetaUtil.set(brain.npc(), "USING_OFFHAND_ITEM", true);     // raises the shield visibly (and really, if Citizens makes it block)
@@ -745,6 +765,7 @@ final class Combat {
     // ------------------------------------------------------------------ events
     void onHurt(Entity damager, double dmg, boolean critHit) {
         long n = NPCLifePlugin.get().brains().now();
+        if (me != null) log("HURT " + fmt(dmg) + (critHit ? " CRIT" : "") + " hp-after=" + fmt(Math.max(0, me.getHealth() - dmg)) + " by=" + (damager == null ? "?" : damager.getName()));
         hitsTaken = n - lastHitTaken < 25 ? hitsTaken + 1 : 1;
         lastHitTaken = n;
         lastHurtTick = n;
@@ -778,6 +799,7 @@ final class Combat {
     void onDealt(double dmg) { confidence = clamp01(confidence + Math.min(0.08, dmg * 0.01)); }
 
     void onTotem() {
+        log("TOTEM POP");
         lastPop = NPCLifePlugin.get().brains().now();
         confidence = clamp01(confidence - 0.3);
         // a pop gives Regeneration II + Absorption: high tiers turn it into aggro, but only if they aren't low on food too
@@ -911,10 +933,10 @@ final class Combat {
                 if (cornered) { fwd = 0.25; side = strafeDir * 0.8; }                       // right on top of us: trade, don't hand out free hits
                 else { fwd = -1; side = strafeDir * 0.25; sprint = !shieldUp; faceAway = true; }   // turn and RUN to make space (backpedalling is slow)
             }
-            case HEAL -> { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; faceAway = dist < 7; }
+            case HEAL -> { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; faceAway = dist < 7; }   // eating: walks away facing away
             case HOLD -> {
-                if (guard) { fwd = dist < 5.5 ? -0.9 : dist > 9.5 ? 0.5 : 0; side = strafeDir * 0.25; }     // keeps clear of the spot under the flyer
-                else if (shoreHold) { fwd = dist > 2.8 ? 0.6 : dist < 2.0 ? -0.6 : 0; side = strafeDir * 0.2; }      // fights from the shore
+                if (guard) { fwd = dist < 5.5 ? -0.9 : dist > 9.5 ? 0.5 : 0; side = strafeDir * 0.25; faceAway = dist < 5.5; }   // keeps clear of the spot under the flyer
+                else if (shoreHold) { fwd = dist > 2.8 ? 0.6 : 0; side = strafeDir * 0.4; }      // fights from the shore
                 else { fwd = 0; side = strafeDir * 0.25; }
             }
             default -> {
@@ -930,29 +952,25 @@ final class Combat {
                             Vector toGoal = goal.subtract(new Vector(here.getX(), 0, here.getZ()));
                             if (toGoal.lengthSquared() > 0.01) forwardDir = dir.clone().multiply(0.2).add(toGoal.normalize().multiply(0.8)).normalize();
                         }
-                    } else if (dist < pref - 0.55) fwd = prof.has(0.75) ? -0.25 : -0.9;   // too close: high tiers strafe out of it instead of walking back
+                    } else if (dist < pref - 0.55) { fwd = 0; side = strafeDir; }      // too close: strafe out of it, never walk backwards
                     else fwd = ready && prof.skill > 0.35 ? 0.35 : 0;
-                    if (now < backoffUntil) fwd = -0.85;
-                    if ((now < noKbUntil || now < aggroUntil) && now >= backoffUntil) {   // no-KB crit / aggro: keep walking into them
+                    if (now < noKbUntil || now < aggroUntil) {   // no-KB crit / aggro: keep walking into them
                         if (dist > 1.4) fwd = 1;
                         if (now < aggroUntil && dist > pref + 0.8) sprint = true;
                     }
                 } else {                                                      // waiting for a turn: circle at a distance
                     double ring = 8.5 + (brain.npc().getId() % 7) * 1.1;
                     if (dist > ring + 1.0) { fwd = 0.9; sprint = dist > ring + 3; }
-                    else if (dist < ring - 0.8) fwd = -0.7;
+                    else if (dist < ring - 0.8) { fwd = 0; side = strafeDir; }
                 }
                 if (dist < 1.6) side = strafeDir;
             }
         }
         if (shieldUp) side *= 0.5;
         if (now < wtapUntil) sprint = false;
-        if (faceAway) {                                                         // running away: face where it is going, glance back now and then
-            if (now >= nextGlanceBack) { glanceBackUntil = now + 5 + rng.nextInt(6); nextGlanceBack = now + 22 + rng.nextInt(30); }
-            if (now >= glanceBackUntil) {
-                Vector away = dir.clone().multiply(-1).add(right.clone().multiply(side * 0.4));
-                forceAim((float) Math.toDegrees(Math.atan2(-away.getX(), away.getZ())), 4f + rng.nextFloat() * 6f, 3);
-            }
+        if (faceAway) {                                                         // moving away: always face where it is going (no staring back)
+            Vector away = dir.clone().multiply(-1).add(right.clone().multiply(side * 0.4));
+            forceAim((float) Math.toDegrees(Math.atan2(-away.getX(), away.getZ())), 4f + rng.nextFloat() * 6f, 3);
         }
 
         Vector wish = forwardDir.clone().multiply(fwd).add(right.clone().multiply(side));

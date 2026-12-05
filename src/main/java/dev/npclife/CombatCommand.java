@@ -32,6 +32,7 @@ final class CombatCommand {
                 "combat target <player|npcId> | stop | style <name> | movemode hybrid|velocity|navigator",
                 "combat test clutch|web|heal   <gray>- drop an NPC from 45 blocks / trap it in a web / drop its health</gray>",
                 "combat selftest   <gray>- checks which Paper/Citizens features this server build supports</gray>",
+                "combat log on|off   <gray>- record every decision of the selected NPCs to plugins/NPCLife/fightlogs/ (send the file to improve the AI)</gray>",
                 "combat why   <gray>- explains why the first selected NPC is (not) fighting: team, enemies, damage, movement</gray>"})
             LifeCommand.say(s, "<white>/npcx " + l);
     }
@@ -43,6 +44,19 @@ final class CombatCommand {
             switch (sub) {
                 case "selftest" -> selftest(s);
                 case "why" -> why(s);
+                case "log" -> {
+                    boolean on = a.length < 3 || !a[2].equalsIgnoreCase("off");
+                    List<LifeTrait> ts = lc.targets(s);
+                    for (LifeTrait t : ts) {
+                        Combat c = t.brain().combat();
+                        c.logOn = on;
+                        if (on) {
+                            String f = CombatLog.start(t.getNPC());
+                            if (f != null) LifeCommand.say(s, "Recording <white>" + t.getNPC().getName() + "</white> to plugins/NPCLife/fightlogs/" + f);
+                        } else CombatLog.stop(t.getNPC());
+                    }
+                    if (!on && !ts.isEmpty()) LifeCommand.say(s, "Recording stopped. The files are in plugins/NPCLife/fightlogs/.");
+                }
                 case "on", "off", "auto" -> {
                     List<LifeTrait> ts = lc.targets(s);
                     for (LifeTrait t : ts) t.setCombatMode(sub.equals("auto") ? null : sub);
@@ -175,7 +189,7 @@ final class CombatCommand {
 
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("on", "off", "auto", "info", "target", "stop", "style", "movemode", "test", "selftest", "why"));
+        if (a.length == 2) out.addAll(List.of("on", "off", "auto", "info", "target", "stop", "style", "movemode", "test", "selftest", "why", "log"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "style" -> out.addAll(List.of(ArmyCommand.STYLES));
