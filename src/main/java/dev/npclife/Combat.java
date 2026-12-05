@@ -80,7 +80,8 @@ final class Combat {
     // high-tier play: punish crits, crit deflection, no-KB crits, aggro windows, shield reading
     private long pcritUntil, deflectUntil, noKbUntil, aggroUntil, lastHitTaken, targetShieldBackAt;
     private int hitsTaken;
-    private boolean sprintResetFirst;
+    private boolean sprintResetFirst, hsPlan;
+    private long nextGlanceBack, glanceBackUntil, hsFor = -1;
     private long sprintGroundSince = -1;
     private boolean chargeJump, movedFast;
     private Vector hopPrev;
@@ -213,7 +214,7 @@ final class Combat {
             if (!shoreHold) { shoreHold = true; shoreSince = now; }
             if (now - shoreSince > 160) { shoreHold = false; shoreTired = true; }
         }
-        boolean losing = confidence < 0.28 || (frac < 0.4 && tFrac > frac + 0.25);
+        boolean losing = !prof.has(0.75) && (confidence < 0.28 || (frac < 0.4 && tFrac > frac + 0.25));
         State next;
         if (healingNow && util.healSafe(dist)) next = State.HEAL;
         else if (frac <= prof.healAt && util.hasHealing() && !healingNow && !(now < aggroUntil && frac > 0.3)) {
@@ -460,7 +461,9 @@ final class Combat {
         double d = near.distance(eye.toVector());
         double lim = prof.elite ? reach - 0.05 : reach + 0.7;               // apex only swings when the hit is guaranteed to reach
         boolean inRange = d <= lim;
-        if (inRange && !wasInRange) reactionUntil = Math.max(reactionUntil, now + prof.reactionTicks / 2 + rng.nextInt(4));   // takes a moment to react
+        boolean exchange = combo > 0 || now - lastHitTick < 30 || now - lastHurtTick < 20;
+        if (inRange && !wasInRange && !(prof.has(0.75) && exchange))
+            reactionUntil = Math.max(reactionUntil, now + prof.reactionTicks / 2 + rng.nextInt(4));   // takes a moment to react
         wasInRange = inRange;
         // The spear always has Lunge: a jab throws the user forward. Used to close a gap - but only once the weapon is charged.
         if (k == Weapons.Kind.SPEAR && now >= nextAttack && now >= reactionUntil && grounded() && visible && d > reach + 0.9 && d < 7.5) {
@@ -480,7 +483,7 @@ final class Combat {
             critPlanFor = nextAttack;
             critPlan = prof.has(0.55) && k != Weapons.Kind.SPEAR
                     && !me.isInWater() && !target.isInWater()                                  // no crits in water
-                    && (webbed || now < critBoostUntil || rng.nextDouble() < (prof.elite ? 1.0 : prof.has(0.75) ? 0.85 : 0.35));
+                    && (webbed || now < critBoostUntil || rng.nextDouble() < (prof.elite ? 1.0 : prof.has(0.75) ? 0.95 : prof.has(0.6) ? 0.6 : 0.35));
         }
         if (now < pcritUntil && !me.isOnGround() && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
         if (now < deflectUntil) { critPlan = false; critPlanFor = nextAttack; }                 // crit deflection: answer with a sprint hit, no jump
@@ -495,11 +498,12 @@ final class Combat {
         if (now < reactionUntil && !(prof.has(0.65) && enemySwungRecently()) && now >= deflectUntil) return;
         // HIT SELECT: at the edge of reach and the opponent's weapon is charged, the best players let them swing first -
         // the opponent's swing gives knockback/space, their weapon is then recharging and their crit chain is broken
-        if (ready && prof.has(0.85) && combo == 0 && now >= aggroUntil && now >= deflectUntil && !critPlan && d > reach - 0.6
+        if (hsFor != nextAttack) { hsFor = nextAttack; hsPlan = rng.nextDouble() < 0.35 && !exchange; }
+        if (ready && hsPlan && prof.has(0.85) && combo == 0 && now >= aggroUntil && now >= deflectUntil && !critPlan && d > reach - 0.6
                 && now < nextAttack + 8 && enemyWeaponReady() && !enemySwungRecently()) return;
         if (critPlan && ready) {
             boolean falling = !me.isOnGround() && (me.getFallDistance() > 0f || me.getVelocity().getY() < -0.03);
-            if (!falling && now < nextAttack + 10) return;                                // wait (up to ~0.5 s) for the descent
+            if (!falling && now < nextAttack + (prof.has(0.75) ? 6 : 10)) return;          // wait a moment for the descent
         }
         if (!tokenHeld && prof.aggression < 0.8 && d > 2.2 && now >= aggroUntil) return;                       // wait for a turn instead of dogpiling
         if (blocking(target) && k != Weapons.Kind.AXE && inShieldArc(target) && rng.nextDouble() > 0.12) return;   // don't waste hits on a shield
@@ -603,8 +607,8 @@ final class Combat {
                 critPlanFor = -1;
             }, 1L);
         }
-        boolean holdCombo = (prof.has(0.6) && combo >= 2) || now < noKbUntil || now < aggroUntil;   // in a combo / aggro: stay on them, keep the pressure
-        if (prof.has(0.45) && !holdCombo && rng.nextDouble() < 0.35 + prof.skill * 0.4) backoffUntil = now + 3 + rng.nextInt(5);   // S-tap / knockback management
+        boolean holdCombo = (prof.has(0.6) && combo >= (prof.has(0.75) ? 1 : 2)) || now < noKbUntil || now < aggroUntil;   // in a combo / aggro: stay on them, keep the pressure
+        if (prof.has(0.45) && !prof.has(0.75) && !holdCombo && rng.nextDouble() < 0.25) backoffUntil = now + 3 + rng.nextInt(4);   // S-tap (average players)
         if (prof.has(0.6) && rng.nextDouble() < 0.5) strafeDir = -strafeDir;       // left-right strafing after the hit
         if (prof.has(0.3) && !crit) wtapUntil = now + 2;                           // W-tap: release sprint for a moment to reset it
     }
@@ -745,7 +749,7 @@ final class Combat {
         lastHitTaken = n;
         lastHurtTick = n;
         combo = 0;
-        confidence = clamp01(confidence - Math.min(0.12, dmg * 0.015));
+        confidence = clamp01(confidence - Math.min(0.12, dmg * 0.015) * (prof != null && prof.has(0.75) ? 0.5 : 1.0));
         if (damager == null || me == null) return;
         if (util.healing() && dist(me, damager) < 3.5) util.onHurtWhileHealing(dmg);
         boolean deflect = prof != null && critHit && damager == target && prof.has(0.8) && rng.nextDouble() < (prof.elite ? 0.7 : 0.5);
@@ -900,12 +904,14 @@ final class Combat {
         }
         side = now < pauseUntil ? 0 : strafeDir * strafeStrength;
         Vector forwardDir = dir;
+        boolean faceAway = false;
         switch (state) {
             case RETREAT -> {
-                if (now < gapUntil || dist > 6) { fwd = -1; side = strafeDir * 0.3; sprint = !shieldUp; }   // just opened a gap: get away
-                else { fwd = dist < 2.4 ? -0.5 : 0; side = strafeDir * 0.75; }                              // no gap to open: don't just back up - fight on defensively
+                boolean cornered = dist < 2.8 && now >= gapUntil && now >= nextAttack - 2 && !util.healing();
+                if (cornered) { fwd = 0.25; side = strafeDir * 0.8; }                       // right on top of us: trade, don't hand out free hits
+                else { fwd = -1; side = strafeDir * 0.25; sprint = !shieldUp; faceAway = true; }   // turn and RUN to make space (backpedalling is slow)
             }
-            case HEAL -> { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; }
+            case HEAL -> { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; faceAway = dist < 7; }
             case HOLD -> {
                 if (guard) { fwd = dist < 5.5 ? -0.9 : dist > 9.5 ? 0.5 : 0; side = strafeDir * 0.25; }     // keeps clear of the spot under the flyer
                 else if (shoreHold) { fwd = dist > 2.8 ? 0.6 : dist < 2.0 ? -0.6 : 0; side = strafeDir * 0.2; }      // fights from the shore
@@ -917,14 +923,14 @@ final class Combat {
                 if (tokenHeld || dist < 4.2) {
                     if (dist > pref + 0.55) {
                         fwd = 1;
-                        sprint = dist > pref + 2.2;
+                        sprint = dist > pref + (prof.has(0.75) ? 0.8 : 2.2);              // high tiers sprint straight back in to re-hit (combos)
                         if (dist > pref + 1.5) {                              // approach from our own angle so teammates spread out
                             double ang = NPCLifePlugin.get().brains().slotAngle(this);
                             Vector goal = new Vector(tl.getX() + Math.cos(ang) * pref, 0, tl.getZ() + Math.sin(ang) * pref);
                             Vector toGoal = goal.subtract(new Vector(here.getX(), 0, here.getZ()));
                             if (toGoal.lengthSquared() > 0.01) forwardDir = dir.clone().multiply(0.2).add(toGoal.normalize().multiply(0.8)).normalize();
                         }
-                    } else if (dist < pref - 0.55) fwd = -0.9;
+                    } else if (dist < pref - 0.55) fwd = prof.has(0.75) ? -0.25 : -0.9;   // too close: high tiers strafe out of it instead of walking back
                     else fwd = ready && prof.skill > 0.35 ? 0.35 : 0;
                     if (now < backoffUntil) fwd = -0.85;
                     if ((now < noKbUntil || now < aggroUntil) && now >= backoffUntil) {   // no-KB crit / aggro: keep walking into them
@@ -941,6 +947,13 @@ final class Combat {
         }
         if (shieldUp) side *= 0.5;
         if (now < wtapUntil) sprint = false;
+        if (faceAway) {                                                         // running away: face where it is going, glance back now and then
+            if (now >= nextGlanceBack) { glanceBackUntil = now + 5 + rng.nextInt(6); nextGlanceBack = now + 22 + rng.nextInt(30); }
+            if (now >= glanceBackUntil) {
+                Vector away = dir.clone().multiply(-1).add(right.clone().multiply(side * 0.4));
+                forceAim((float) Math.toDegrees(Math.atan2(-away.getX(), away.getZ())), 4f + rng.nextFloat() * 6f, 3);
+            }
+        }
 
         Vector wish = forwardDir.clone().multiply(fwd).add(right.clone().multiply(side));
         if (wish.lengthSquared() > 1) wish.normalize();

@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.1.jar
+    mvn package            # -> target/NPCLife-0.9.2.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.1.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.2.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,16 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.2 - exchanges, spacing, staying healthy
+* No more backpedalling into free hits: to make space they turn and sprint away (glancing back now and then); cornered, they trade instead.
+  High tiers no longer S-tap after every hit, and strafe out of "too close" instead of walking back.
+* Wind charges only in the air, to open a gap (jump first, blast just below/toward the enemy). No ground or offensive wind charges.
+* Exchanges: experts crit-chain ~95% of swings (apex every swing), shorter wait for the falling crit, no reaction delay when the opponent re-enters reach
+  mid-combo, hold the combo from the first hit and sprint straight back in to re-hit. Hit selecting is rarer and never mid-exchange.
+* Staying healthy (vanilla rules): eating really adds hunger/saturation (gapple 4 / 9.6). Between exchanges they gapple absorption back when it is gone,
+  gapple for saturation when hurt and fast regen is off, eat ordinary food under 18 hunger, and don't waste apples while fast regen (20 hunger + saturation,
+  1 HP / 0.5 s) is healing them. If your server doesn't regenerate NPCs naturally, the plugin applies vanilla's regen rules itself (`combat.simulate-natural-regen`).
 
 ## New in 0.9.1
 * Throw sounds now match vanilla exactly (volume 0.5, pitch 0.4 / (random * 0.4 + 0.8)): splash potions, XP bottles, and now also ender pearls and wind charges

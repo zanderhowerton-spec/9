@@ -79,7 +79,10 @@ final class CombatUtil {
     // gaps, consuming, ice, water, traps
     private long gapCd, consumeCd, trapCd, iceNext, iceBoostUntil;
     private boolean iceDecided, iceRun, swimUp, swimIgnore, splashing;
-    private long potCueAt, lungeCd;
+    private long potCueAt, lungeCd, regenAt, regenWatchSince = -1;
+    private double lastHp = -1;
+    private int regenMode;                 // 0 = not known yet, 1 = vanilla regenerates this NPC, 2 = the plugin simulates it
+    private boolean selfHealed;
     private Entity potEngage;
     private Vector drinkFloor = new Vector(0, 0, 0);
 
@@ -102,7 +105,7 @@ final class CombatUtil {
     }
 
     // ------------------------------------------------------------------ top-level hooks used by Combat
-    void passive() { fallTick(); swimTick(); webTick(); offhandTick(); healTick(); topUp(); }
+    void passive() { fallTick(); swimTick(); webTick(); offhandTick(); healTick(); regenTick(); topUp(); }
 
     boolean busy() {
         return (falling && (clutchIntent || windCushion)) || pickupAt > 0 || webReact > 0 || webBusyUntil > c.now || healing || bridging;
@@ -286,12 +289,70 @@ final class CombatUtil {
         PlayerInventory inv = inv();
         ItemStack cur = inv.getItem(healHeldSlot);
         boolean consumed = Gear.isAir(cur) || cur.getType() != healItem.getType() || cur.getAmount() < healBefore;   // vanilla already ate it?
-        if (!consumed) { applyHeal(healItem); Gear.consume(inv, healHeldSlot, 1); }
+        if (!consumed) { applyHeal(healItem); addFood(healItem.getType()); Gear.consume(inv, healHeldSlot, 1); }
         Material hm = healItem.getType();
         if (hm == Material.GOLDEN_APPLE || hm == Material.ENCHANTED_GOLDEN_APPLE) c.brain.feed(6);
         healing = false;
         healCd = c.now + 60 + c.rng.nextInt(40);
         c.restoreWeaponLater(c.prof.has(0.7) ? 3 + c.rng.nextInt(3) : c.prof.has(0.4) ? 6 + c.rng.nextInt(5) : 10 + c.rng.nextInt(9));   // back to fighting: fast for pros
+    }
+
+    /** Vanilla food values: hunger and saturation (saturation can never exceed the hunger level). */
+    private void addFood(Material m) {
+        int food; float sat;
+        switch (m) {
+            case GOLDEN_APPLE, ENCHANTED_GOLDEN_APPLE -> { food = 4; sat = 9.6f; }
+            case COOKED_BEEF, COOKED_PORKCHOP -> { food = 8; sat = 12.8f; }
+            case GOLDEN_CARROT -> { food = 6; sat = 14.4f; }
+            case COOKED_MUTTON, COOKED_SALMON -> { food = 6; sat = 9.6f; }
+            case BREAD, BAKED_POTATO, COOKED_COD, COOKED_RABBIT -> { food = 5; sat = 6.0f; }
+            case COOKED_CHICKEN -> { food = 6; sat = 7.2f; }
+            default -> { return; }
+        }
+        Player p = c.me;
+        int nf = Math.min(20, p.getFoodLevel() + food);
+        p.setFoodLevel(nf);
+        p.setSaturation(Math.min(nf, p.getSaturation() + sat));
+    }
+
+    private static boolean ordinaryFood(ItemStack it) {
+        if (Gear.isAir(it)) return false;
+        return switch (it.getType()) {
+            case COOKED_BEEF, COOKED_PORKCHOP, GOLDEN_CARROT, COOKED_MUTTON, COOKED_SALMON, BREAD, BAKED_POTATO, COOKED_COD, COOKED_RABBIT, COOKED_CHICKEN -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Natural regeneration. Vanilla: at 20 hunger with saturation left, 1 HP every 0.5 s (paid with saturation); at 18+ hunger, 1 HP every 4 s.
+     * Some servers don't run this for NPCs. The plugin watches: if the NPC never heals naturally, it applies the same rules itself.
+     */
+    private void regenTick() {
+        Player p = c.me;
+        long now = c.now;
+        if (!Combat.cfgB("simulate-natural-regen", true)) return;
+        double hp = p.getHealth(), max = p.getMaxHealth();
+        int food = p.getFoodLevel();
+        float sat = p.getSaturation();
+        PotionEffectType regenType = PotionEffectType.getByKey(NamespacedKey.minecraft("regeneration"));
+        boolean regenEffect = regenType != null && p.hasPotionEffect(regenType);
+        if (lastHp >= 0 && hp > lastHp + 0.01 && hp - lastHp <= 1.01 && !selfHealed && !regenEffect && !healing) regenMode = 1;   // vanilla does it
+        selfHealed = false;
+        lastHp = hp;
+        if (regenMode == 1 || hp >= max || food < 18 || regenEffect) { regenWatchSince = -1; return; }
+        if (regenMode == 0) {
+            if (regenWatchSince < 0) regenWatchSince = now;
+            if (now - regenWatchSince < 200) return;                           // 10 s at 18+ hunger without a natural heal: vanilla isn't doing it
+            regenMode = 2;
+        }
+        boolean fast = food >= 20 && sat > 0;
+        if (now < regenAt) return;
+        regenAt = now + (fast ? 10 : 80);
+        p.setHealth(Math.min(max, hp + 1));
+        selfHealed = true;
+        lastHp = p.getHealth();
+        if (sat >= 1.5f) p.setSaturation(sat - 1.5f);                          // each heal costs 6 exhaustion = 1.5 saturation, then hunger
+        else { p.setSaturation(0f); p.setFoodLevel(Math.max(0, food - 1)); }
     }
 
     private void applyHeal(ItemStack it) {
@@ -551,28 +612,8 @@ final class CombatUtil {
     }
 
     // ------------------------------------------------------------------ wind charges
-    private void tryWind(double dist, double frac) {
-        long now = c.now;
-        PlayerInventory inv = inv();
-        if (now < windCd || c.target == null || !c.prof.has(0.4) || c.me.getCooldown(Material.WIND_CHARGE) > 0 || Gear.findSlot(inv, Material.WIND_CHARGE) < 0) return;
-        double u = c.prof.utility * (0.5 + 0.5 * c.prof.skill);
-        Vector me = c.me.getLocation().toVector(), enemy = c.target.getLocation().toVector();
-        Vector toE = enemy.clone().subtract(me).setY(0);
-        if (toE.lengthSquared() < 0.01) return;
-        toE.normalize();
-        Combat.State st = c.state;
-        if (false) {
-            // defensive: explode between us - the blast throws us backwards and up
-            launchWind(new Vector(me.getX() + toE.getX() * 1.1, me.getY() - 0.1, me.getZ() + toE.getZ() * 1.1));
-        } else if (st == Combat.State.ENGAGE && dist < 4.5 && c.prof.has(0.85) && c.grounded() && c.rng.nextDouble() < 0.05 * c.prof.windAff) {
-            launchWind(new Vector(me.getX(), me.getY() - 0.2, me.getZ()));            // wind-charge crit combo: launch up, hit on the way down
-            c.critBoostUntil = now + 45;
-        } else if (st == Combat.State.ENGAGE && dist < 5.5 && edgeNear(c.target, toE) && c.rng.nextDouble() < u * 0.25) {
-            launchWind(new Vector(enemy.getX(), enemy.getY(), enemy.getZ()));      // offensive: knock them off an edge
-        } else if (enemy.getY() - me.getY() > 3.5 && enemy.getY() - me.getY() < 9 && dist < 9 && !reachable && c.rng.nextDouble() < u * 0.4) {
-            launchWind(new Vector(me.getX() + toE.getX() * 0.5, me.getY() - 0.1, me.getZ() + toE.getZ() * 0.5));   // reposition: get up onto a ledge
-        }
-    }
+    /** Wind charges are only used in the air, to open a gap (see createGap) - never on the ground, never offensively. */
+    private void tryWind(double dist, double frac) { }
 
     private boolean edgeNear(Entity t, Vector away) {
         Location l = t.getLocation();
@@ -974,7 +1015,7 @@ final class CombatUtil {
         if (!pearl && !wind && !lunge) return;                                 // nothing to open a gap with: Combat fights on defensively instead
         boolean low = frac <= c.prof.healAt + 0.1;
         if (c.rng.nextDouble() >= Math.min(0.95, (0.25 + (1 - frac) * 0.6) * Math.min(1.5, c.prof.utility * 1.6))) return;
-        double pw = pearl ? c.prof.pearlAff * (low ? 1.4 : 1.0) : 0, ww = wind ? c.prof.windAff : 0, lw = lunge ? 0.9 : 0;   // every NPC weighs it differently
+        double pw = pearl ? c.prof.pearlAff * (low ? 1.4 : 1.0) : 0, ww = wind ? c.prof.windAff * 0.5 : 0, lw = lunge ? 0.9 : 0;   // every NPC weighs it differently
         double r = c.rng.nextDouble() * (pw + ww + lw);
         if (r < pw) {
             Location spot = escapeSpot();
@@ -987,8 +1028,7 @@ final class CombatUtil {
         toE.normalize();
         if (r >= pw + ww && lunge) { lungeAway(toE); c.gapUntil = now + 40; return; }
         if (!wind) return;
-        if (c.rng.nextDouble() < 0.5) launchWind(new Vector(me.getX(), me.getY() - 0.2, me.getZ()));                                // straight up: out of reach
-        else launchWind(new Vector(me.getX() + toE.getX() * 1.1, me.getY() - 0.1, me.getZ() + toE.getZ() * 1.1));                   // backwards
+        windGap(toE);
         c.gapUntil = now + 50;
     }
 
@@ -1012,6 +1052,17 @@ final class CombatUtil {
     }
 
     void cuePotions(long at) { potCueAt = at; }
+
+    /** Wind-charge gap: in the air (jumping first if needed), blast just below and toward the enemy - it throws us away and up. */
+    private void windGap(Vector toEnemy) {
+        final double ex = toEnemy.getX(), ez = toEnemy.getZ();
+        Runnable fire = () -> {
+            if (!c.me.isValid()) return;
+            Location l = c.me.getLocation();
+            launchWind(new Vector(l.getX() + ex * 0.8, l.getY() - 0.4, l.getZ() + ez * 0.8));
+        };
+        if (c.grounded()) { c.hop(); later(1, fire); } else fire.run();
+    }
 
     // ------------------------------------------------------------------ potions and golden apples when it is safe
     private int buffSlot() {
@@ -1067,15 +1118,34 @@ final class CombatUtil {
         }
         // 2) XP bottles to mend damaged armor while nobody is on it (high tiers refill between engagements)
         if (now >= consumeCd && now - c.lastHurtTick >= 80 && (c.target == null || !c.visible || Combat.dist(p, c.target) >= 12) && mend()) return;
-        // 3) golden apples until health is full, once it hasn't been hit for 4 s
-        if (now < consumeCd || now - c.lastHurtTick < 80) return;
-        if (c.target != null && c.visible && Combat.dist(p, c.target) < 10) return;
+        // 3) staying healthy between exchanges (not hit for 3 s, enemy not right on top of it)
+        //    - absorption gone while a fight is on: gapple it back - absorption never regenerates by itself
+        //    - hurt with hunger/saturation low: gapple (4 hunger, 9.6 saturation) switches on fast regen (1 HP every 0.5 s at 20 hunger)
+        //    - hunger under 18: natural regen has stopped - eat something
+        //    - already full hunger + saturation and only a bit hurt: fast regen is doing the work, don't waste an apple
+        if (now < consumeCd || now - c.lastHurtTick < 60) return;
+        if (c.target != null && c.visible && Combat.dist(p, c.target) < 8) return;
         int gap = Gear.findSlot(inv, Material.GOLDEN_APPLE);
-        if (gap < 0) return;
-        boolean hurt = p.getHealth() < p.getMaxHealth() * 0.98;
-        boolean preAbsorb = c.prof.has(0.7) && c.target != null && p.getAbsorptionAmount() <= 0.1 && Gear.count(inv, Material.GOLDEN_APPLE) >= 2;   // pros top up absorption before a fight
-        boolean waste = !hurt && c.rng.nextDouble() < c.prof.mistake * 0.01;     // beginners occasionally waste one
-        if (hurt || preAbsorb || waste) { startConsume(gap); consumeCd = healEnd + 40 + c.rng.nextInt(40); }
+        int food = p.getFoodLevel();
+        float sat = p.getSaturation();
+        double hp = p.getHealth(), max = p.getMaxHealth();
+        boolean hurt = hp < max * 0.98;
+        boolean fightOn = c.target != null || c.nearestHostile(60) != null;
+        boolean absorbGone = p.getAbsorptionAmount() <= 0.1;
+        boolean wantAbsorb = c.prof.has(0.6) && fightOn && absorbGone && Gear.count(inv, Material.GOLDEN_APPLE) >= 2;
+        boolean fastRegenOn = food >= 20 && sat >= 2;
+        boolean wantSat = hurt && (!fastRegenOn || hp < max * 0.6);
+        boolean beginnerEat = hurt && !c.prof.has(0.5);                          // beginners just eat an apple whenever they are hurt
+        boolean waste = !hurt && !absorbGone && c.rng.nextDouble() < c.prof.mistake * 0.01;   // and occasionally waste one
+        if (gap >= 0 && (wantAbsorb || wantSat || beginnerEat || waste || (food < 18 && Gear.findSlot(inv, CombatUtil::ordinaryFood) < 0))) {
+            startConsume(gap);
+            consumeCd = healEnd + 30 + c.rng.nextInt(30);
+            return;
+        }
+        if (food < 18 || (food < 20 && hurt)) {                                 // ordinary food keeps hunger up (can't be eaten at full hunger)
+            int meal = Gear.findSlot(inv, CombatUtil::ordinaryFood);
+            if (meal >= 0) { startConsume(meal); consumeCd = healEnd + 30 + c.rng.nextInt(30); }
+        }
     }
 
     // ------------------------------------------------------------------ XP bottles (mending)
@@ -1244,8 +1314,8 @@ final class CombatUtil {
         boolean wind = c.prof.has(0.4) && now >= windCd && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
         boolean pearl = c.prof.has(0.35) && now >= pearlCd && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
         if (wind && (!pearl || c.rng.nextDouble() < 0.6)) {
-            Location l = c.me.getLocation();
-            launchWind(new Vector(l.getX(), l.getY() - 0.2, l.getZ()));                  // straight up and out
+            if (c.grounded()) c.hop();                                                     // in the air first, then straight up and out
+            later(2, () -> { if (!c.me.isValid()) return; Location l = c.me.getLocation(); launchWind(new Vector(l.getX(), l.getY() - 0.3, l.getZ())); });
             return true;
         }
         if (pearl) {
