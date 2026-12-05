@@ -134,23 +134,24 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         NPC n = CitizensAPI.getNPCRegistry().getNPC(e.getEntity());
         if (n == null || !n.hasTrait(LifeTrait.class)) return;
         LifeTrait t = n.getOrAddTrait(LifeTrait.class);
-        if (!t.isArmy()) return;
 
-        if (getConfig().getBoolean("army-drop-items", true)) {
-            if (e instanceof PlayerDeathEvent pde) pde.setKeepInventory(false);
-            if (e.getDrops().isEmpty() && e.getEntity() instanceof Player p) {       // make sure the kit really drops
-                PlayerInventory inv = p.getInventory();
-                for (ItemStack it : inv.getContents()) if (it != null && !it.getType().isAir()) e.getDrops().add(it.clone());
+        if (t.isArmy()) {                                                        // army NPCs: drop the whole kit (other NPCs keep Citizens' normal drops)
+            if (getConfig().getBoolean("army-drop-items", true)) {
+                if (e instanceof PlayerDeathEvent pde) pde.setKeepInventory(false);
+                if (e.getDrops().isEmpty() && e.getEntity() instanceof Player p) {   // make sure the kit really drops
+                    PlayerInventory inv = p.getInventory();
+                    for (ItemStack it : inv.getContents()) if (it != null && !it.getType().isAir()) e.getDrops().add(it.clone());
+                }
+            } else {
+                e.getDrops().clear();
+                e.setDroppedExp(0);
             }
-        } else {
-            e.getDrops().clear();
-            e.setDroppedExp(0);
         }
 
         double chance = getConfig().getDouble("death-leave-chance", 100.0 / 3.0);
         if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) {
             leftCount++;
-            getServer().getScheduler().runTaskLater(this, () -> n.destroy(), 20L);   // leaves the game 1 second after dying          // gone for good, can't be respawned
+            getServer().getScheduler().runTaskLater(this, () -> n.destroy(), 20L);   // leaves the game 1 second after dying - gone for good, can't be respawned
         }
     }
 }

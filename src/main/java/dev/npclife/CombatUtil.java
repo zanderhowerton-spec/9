@@ -92,6 +92,11 @@ final class CombatUtil {
     private static float yawOf(Vector d) { return (float) Math.toDegrees(Math.atan2(-d.getX(), d.getZ())); }
     private static float pitchOf(Vector d) { return (float) Math.toDegrees(-Math.asin(Math.max(-1, Math.min(1, d.getY())))); }
 
+    /** Exactly how vanilla plays a throw: volume 0.5, pitch 0.4 / (random * 0.4 + 0.8). */
+    private void throwSound(String key) {
+        c.me.getWorld().playSound(c.me.getLocation(), key, SoundCategory.PLAYERS, 0.5f, 0.4f / (c.rng.nextFloat() * 0.4f + 0.8f));
+    }
+
     private void sound(Block b) {
         b.getWorld().playSound(b.getLocation().add(0.5, 0.5, 0.5), b.getBlockData().getSoundGroup().getPlaceSound(), 1f, 0.9f);
     }
@@ -229,7 +234,7 @@ final class CombatUtil {
             tp.setItem(potion);
             Gear.consume(p.getInventory(), heldSlot, 1);
             p.swingMainHand();
-            p.getWorld().playSound(p.getLocation(), "entity.splash_potion.throw", SoundCategory.PLAYERS, 0.6f, 0.9f + c.rng.nextFloat() * 0.2f);
+            throwSound("entity.splash_potion.throw");
             splashing = false;
             healing = false;
             healCd = c.now + 40 + c.rng.nextInt(40);
@@ -261,7 +266,7 @@ final class CombatUtil {
         }
         if (healUseOn && !healMeta && now % 12 == 0) AnimUtil.play(c.me, "START_USE_MAINHAND_ITEM");
         if (healUseOn && potion && now % 5 == 0)
-            c.me.getWorld().playSound(c.me.getLocation(), "entity.generic.drink", SoundCategory.PLAYERS, 0.5f, 0.9f + c.rng.nextFloat() * 0.2f);
+            c.me.getWorld().playSound(c.me.getLocation(), "entity.generic.drink", SoundCategory.PLAYERS, 0.5f, 0.9f + c.rng.nextFloat() * 0.1f);
         if (healUseOn && now >= healEnd) finishHeal();
     }
 
@@ -599,6 +604,7 @@ final class CombatUtil {
             dir.normalize();
             c.forceAim(yawOf(dir), pitchOf(dir), 3);
             c.me.launchProjectile(WindCharge.class, dir.clone().multiply(1.5));
+            throwSound("entity.wind_charge.throw");
             Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
             c.me.setCooldown(Material.WIND_CHARGE, 10);
             c.me.swingMainHand();
@@ -708,6 +714,7 @@ final class CombatUtil {
             dir.add(new Vector((c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err, (c.rng.nextDouble() - 0.5) * err)).normalize();
             c.forceAim(yawOf(dir), pitchOf(dir), 3);
             c.me.launchProjectile(EnderPearl.class, dir.clone().multiply(1.5));
+            throwSound("entity.ender_pearl.throw");
             Gear.consume(c.me.getInventory(), c.me.getInventory().getHeldItemSlot(), 1);
             c.me.setCooldown(Material.ENDER_PEARL, 20);
             c.me.swingMainHand();
@@ -777,6 +784,8 @@ final class CombatUtil {
         double spread = c.prof.elite ? 0.0 : (1 - c.prof.skill) * 0.05 + 0.008;
         dir.add(new Vector((c.rng.nextDouble() - 0.5) * spread, (c.rng.nextDouble() - 0.5) * spread, (c.rng.nextDouble() - 0.5) * spread)).normalize();
         Arrow a = p.launchProjectile(Arrow.class, dir.multiply(speed));
+        p.getWorld().playSound(p.getLocation(), "entity.arrow.shoot", SoundCategory.PLAYERS, 1.0f,
+                (float) (1.0 / (c.rng.nextFloat() * 0.4 + 1.2) + power * 0.5));          // vanilla bow release sound
         a.setCritical(power >= 0.99);
         a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
         int s = Gear.findSlot(p.getInventory(), Weapons::isArrow);
@@ -1107,7 +1116,7 @@ final class CombatUtil {
             p.launchProjectile(ThrownExpBottle.class, new Vector((c.rng.nextDouble() - 0.5) * 0.05, -0.7, (c.rng.nextDouble() - 0.5) * 0.05));
             Gear.consumeMaterial(p.getInventory(), Material.EXPERIENCE_BOTTLE);
             p.swingMainHand();
-            p.getWorld().playSound(p.getLocation(), "entity.experience_bottle.throw", SoundCategory.PLAYERS, 0.5f, 0.9f + c.rng.nextFloat() * 0.2f);
+            throwSound("entity.experience_bottle.throw");
             later(15, () -> {
                 if (!p.isValid() || armorDamage() < before) return;            // vanilla mending already repaired it
                 int points = 14;                                               // ~7 XP per bottle, 2 durability per XP point
