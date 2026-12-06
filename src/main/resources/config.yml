@@ -34,8 +34,8 @@ army-default-mix: "20/50/30"  # beginner/average/expert skill split when mix= is
 army-vulnerable: true       # army NPCs can take damage and die (dead ones stay dead until /npcx army respawn)
 army-drop-items: true       # dead army NPCs drop their whole kit (set false for no drops)
 death-leave-chance: 33.3    # % chance ANY NPC with NPCLife leaves the game 1 second after dying (1 in 3)
-leave-message: true
-head-turn-speed: 0.7        # how fast NPC heads turn (1.0 = old speed). Lower = calmer, fewer head flicks         # show the vanilla yellow "<name> left the game" message when one leaves
+leave-message: true         # show the vanilla yellow "<name> left the game" message when one leaves
+head-turn-speed: 0.7        # how fast NPC heads turn (1.0 = old speed). Lower = calmer, fewer head flicks
 
 # ---- PvP combat AI (/npcx combat ...) - every value can be tuned here ----
 combat:
