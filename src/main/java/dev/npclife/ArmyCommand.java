@@ -75,7 +75,7 @@ final class ArmyCommand {
                 "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] | army surround stop   <gray>- gather round the enemy leader, no attacking</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
-                "army march <route|here|x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint] [team=..] [all] [keephome]",
+                "army march <route|here|x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
                 "army march stop|pause|resume|status",
                 "army spread <sparse|normal|dense|blocks> [radius=40] [team=..]   <gray>- spread the army out around you (valid, open spots only)</gray>",
                 "army charge <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>]   <gray>- charge an enemy team or army; most sprint-jump on the way</gray>",

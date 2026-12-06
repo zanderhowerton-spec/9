@@ -88,6 +88,11 @@ final class CombatListener implements Listener {
         if (!(pr.getShooter() instanceof Entity shooter)) return;
         Combat c = Combat.of(shooter);
         if (c == null) return;
+        if (pr instanceof ThrownPotion) {                                        // louder glass break on top of vanilla's own
+            float vol = (float) Combat.cfg("potion-break-volume", 1.6);
+            if (vol > 0) pr.getWorld().playSound(pr.getLocation(), "entity.splash_potion.break", org.bukkit.SoundCategory.NEUTRAL, vol,
+                    0.9f + (float) Math.random() * 0.1f);
+        }
         if (pr instanceof EnderPearl) c.util.pearlLanded(pr.getLocation(), pr);
         else if (pr instanceof WindCharge) c.util.windHit(pr.getLocation());
     }

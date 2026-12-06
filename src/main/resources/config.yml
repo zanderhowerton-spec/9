@@ -55,6 +55,8 @@ combat:
   alert-radius: 120          # when one NPC meets the enemy, teammates within this distance ALL go after it
   ice-chance: 0.6            # chance (per NPC, scaled by its habits) to place ice/solid blocks under its feet while chasing
   ping-ms: 20                # simulated ping: the NPC's swings and reactions arrive this much later on average (0 = none)
+  potion-throw-volume: 0.2   # NPC splash-potion throw sound (vanilla is 0.5)
+  potion-break-volume: 1.6   # extra glass-break sound when an NPC's potion lands (0 = only vanilla's)
   simulate-natural-regen: true   # if the server doesn't regenerate NPCs naturally, apply vanilla's hunger/saturation regen rules
   friendly-fire: false
   attack-creative: false     # attack players in creative mode?

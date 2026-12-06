@@ -531,6 +531,7 @@ final class Combat {
             rolledFor = nextAttack;
             if (rng.nextDouble() < prof.mistake * 0.6) { nextAttack = now + 4 + rng.nextInt(9); rolledFor = nextAttack; return; }
         }
+        if (!Los.clearForAttack(me, target)) { pendingSwingAt = -1; return; }   // a web / block in the way: don't even swing
         if (pendingSwingAt >= 0 && now > pendingSwingAt + 2) pendingSwingAt = -1;     // stale (target left reach meanwhile)
         int lag = pingTicks();
         if (lag <= 0) { swing(held, d, reach); return; }

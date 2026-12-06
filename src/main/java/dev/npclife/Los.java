@@ -35,23 +35,37 @@ final class Los {
     }
 
     /** Can a melee hit travel from attacker to victim? Webs, trapdoors and any solid block in between stop it. */
+    /** Is any part of this entity inside a cobweb (feet or head block)? */
+    static boolean inWeb(Entity e) {
+        Block f = e.getLocation().getBlock();
+        return f.getType() == Material.COBWEB || f.getRelative(0, 1, 0).getType() == Material.COBWEB;
+    }
+
+    /**
+     * Can a melee hit travel from attacker to victim? Never through a cobweb: not if the victim stands in one, not if the
+     * attacker's eyes are in one, and not if one is anywhere in between. Trapdoors and solid blocks in between stop it too.
+     */
     static boolean clearForAttack(Entity from, Entity to) {
         World w = from.getWorld();
         if (w != to.getWorld()) return false;
+        if (inWeb(to)) return false;
         Location a = from instanceof LivingEntity la ? la.getEyeLocation() : from.getLocation().add(0, 1.6, 0);
+        if (a.getBlock().getType() == Material.COBWEB) return false;
         Location b = to.getLocation().add(0, to.getHeight() * 0.6, 0);
         Vector d = b.toVector().subtract(a.toVector());
         double len = d.length();
-        if (len < 0.5) return true;
+        if (len < 0.3) return true;
         d.multiply(1.0 / len);
         Block startB = a.getBlock(), endB = b.getBlock(), last = null;
-        for (double st = 0.2; st < len - 0.1; st += 0.25) {
+        for (double st = 0.1; st < len; st += 0.2) {
             int x = (int) Math.floor(a.getX() + d.getX() * st), y = (int) Math.floor(a.getY() + d.getY() * st), z = (int) Math.floor(a.getZ() + d.getZ() * st);
             if (!w.isChunkLoaded(x >> 4, z >> 4)) return false;
             Block blk = w.getBlockAt(x, y, z);
-            if (blk.equals(last) || blk.equals(startB) || blk.equals(endB)) continue;     // standing inside a web/doorway is fine
+            if (blk.equals(last)) continue;
             last = blk;
-            if (blk.getType() == Material.COBWEB || !blk.isPassable() || blocksSight(blk)) return false;
+            if (blk.getType() == Material.COBWEB) return false;                     // a web anywhere on the way - even right at either player
+            if (blk.equals(startB) || blk.equals(endB)) continue;                   // standing in a doorway is fine
+            if (!blk.isPassable() || blocksSight(blk)) return false;
         }
         return true;
     }

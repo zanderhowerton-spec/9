@@ -48,6 +48,7 @@ final class MarchManager {
         final UUID starter;
         final Map<Integer, Slot> slots = new HashMap<>();
         int idx;
+        boolean sprintJump, arriving;
         Vector center;
         double heading;
         boolean paused;
@@ -147,7 +148,7 @@ final class MarchManager {
     // ------------------------------------------------------------------ /npcx army march
     void marchCommand(CommandSender s, String[] a, ArmyCommand army, LifeCommand lc) {
         if (a.length < 3) {
-            LifeCommand.err(s, "/npcx army march <route | here | x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint] [team=..] [all] [keephome]   |   march stop|pause|resume|status");
+            LifeCommand.err(s, "/npcx army march <route | here | x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]   |   march stop|pause|resume|status");
             return;
         }
         String first = a[2].toLowerCase(Locale.ROOT);
@@ -200,19 +201,21 @@ final class MarchManager {
 
         String speedOpt = opt.getOrDefault("speed", "walk");
         double speed = speedOpt.equals("jog") ? 1.15 : 1.0;
-        boolean sprint = speedOpt.equals("sprint") || speedOpt.equals("run");
+        boolean sprintJump = speedOpt.equals("sprintjump") || speedOpt.equals("jump") || java.util.Arrays.asList(a).contains("sprintjump");
+        boolean sprint = speedOpt.equals("sprint") || speedOpt.equals("run") || sprintJump;
         double spacing = 2;
         try { spacing = Math.max(1, Double.parseDouble(opt.getOrDefault("spacing", "2"))); } catch (NumberFormatException ex) { /* default */ }
-        start(s, members, pts, loop, keepHome, sprint, speed, opt.getOrDefault("formation", "column"), spacing);
+        start(s, members, pts, loop, keepHome, sprint, speed, opt.getOrDefault("formation", "column"), spacing, sprintJump);
     }
 
     private void start(CommandSender s, List<LifeTrait> members, List<Location> pts, boolean loop, boolean keepHome, boolean sprint,
-                       double speed, String formation, double spacing) {
+                       double speed, String formation, double spacing, boolean sprintJump) {
         World w = members.get(0).getNPC().getEntity().getWorld();
         if (pts.get(0).getWorld() != w) { LifeCommand.err(s, "The NPCs and the route are in different worlds."); return; }
         for (March m : marches) m.members.removeIf(t -> members.contains(t));          // one march per NPC
         marches.removeIf(m -> m.members.isEmpty());
         March m = new March(w, members, pts, loop, keepHome, sprint, speed, s instanceof Player p ? p.getUniqueId() : null);
+        m.sprintJump = sprintJump;
         double cx = 0, cz = 0, cy = 0;
         for (LifeTrait t : members) { Location l = t.getNPC().getEntity().getLocation(); cx += l.getX(); cz += l.getZ(); cy += l.getY(); }
         m.center = new Vector(cx / members.size(), cy / members.size(), cz / members.size());
@@ -308,6 +311,17 @@ final class MarchManager {
             if (!t.getNPC().isSpawned()) { t.brain().scriptEnd(); it.remove(); }          // fell in battle: leaves the column
         }
         if (m.members.isEmpty()) return false;
+        if (m.arriving) {                                                                  // last point reached: keep going until EVERY soldier is there
+            for (LifeTrait t : m.members) drive(m, t, now);
+            boolean all = true;
+            for (LifeTrait t : m.members) {
+                if (t.brain().combat().engaged()) continue;
+                Vector sp = slotVec(m, m.slots.get(t.getNPC().getId()));
+                Location here = t.getNPC().getEntity().getLocation();
+                if (Math.hypot(here.getX() - sp.getX(), here.getZ() - sp.getZ()) > 2.0) { all = false; break; }
+            }
+            return !all && now - m.arrivedAt <= 20 * 120;                                   // (gives up after 2 minutes; stuck ones get teleported before that)
+        }
         Location wp = m.pts.get(m.idx);
         Vector toWp = new Vector(wp.getX() - m.center.getX(), 0, wp.getZ() - m.center.getZ());
         double dist = toWp.length();
@@ -324,7 +338,10 @@ final class MarchManager {
                 if (lag < 6 || now - m.arrivedAt > 20 * 20) {                              // waits for stragglers (at most 20 s)
                     m.idx++;
                     m.arrivedAt = now;
-                    if (m.idx >= m.pts.size()) { if (m.loop) m.idx = 0; else return false; }
+                    if (m.idx >= m.pts.size()) {
+                        if (m.loop) m.idx = 0;
+                        else { m.idx = m.pts.size() - 1; m.arriving = true; m.center = new Vector(wp.getX(), m.center.getY(), wp.getZ()); }
+                    }
                     m.waitUntil = now + 20 + rng.nextInt(40);
                 }
             } else {
@@ -364,7 +381,7 @@ final class MarchManager {
         if (m.paused) { if (nav.isNavigating()) nav.cancelNavigation(); return; }
         if (now < s.holdUntil) return;
         boolean sprint = m.sprint || d > 9;
-        b.setTravelJump(sprint && d > 6 && s.jumpy);
+        b.setTravelJump((m.sprintJump && d > 1.5) || (sprint && d > 6 && s.jumpy));   // speed=sprintjump: everyone sprint-jumps the whole way
         if (d < 1.2) {
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);

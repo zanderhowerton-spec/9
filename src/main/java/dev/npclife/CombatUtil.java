@@ -96,8 +96,10 @@ final class CombatUtil {
     private static float pitchOf(Vector d) { return (float) Math.toDegrees(-Math.asin(Math.max(-1, Math.min(1, d.getY())))); }
 
     /** Exactly how vanilla plays a throw: volume 0.5, pitch 0.4 / (random * 0.4 + 0.8). */
-    private void throwSound(String key) {
-        c.me.getWorld().playSound(c.me.getLocation(), key, SoundCategory.PLAYERS, 0.5f, 0.4f / (c.rng.nextFloat() * 0.4f + 0.8f));
+    private void throwSound(String key) { throwSound(key, 0.5f); }
+
+    private void throwSound(String key, float volume) {
+        c.me.getWorld().playSound(c.me.getLocation(), key, SoundCategory.PLAYERS, volume, 0.4f / (c.rng.nextFloat() * 0.4f + 0.8f));
     }
 
     private void sound(Block b) {
@@ -239,7 +241,7 @@ final class CombatUtil {
             tp.setItem(potion);
             Gear.consume(p.getInventory(), heldSlot, 1);
             p.swingMainHand();
-            throwSound("entity.splash_potion.throw");
+            throwSound("entity.splash_potion.throw", (float) Combat.cfg("potion-throw-volume", 0.2));   // quieter than vanilla
             splashing = false;
             healing = false;
             healCd = c.now + 40 + c.rng.nextInt(40);
@@ -592,7 +594,7 @@ final class CombatUtil {
         if (slot < 0 || dist < 2.0 || dist > 5.8 || inWeb(c.target) || !c.visible) return;
         boolean retreating = c.state == Combat.State.RETREAT || c.state == Combat.State.HEAL;
         boolean chasing = c.state == Combat.State.PURSUE;
-        boolean stun = c.state == Combat.State.ENGAGE && c.prof.has(0.75) && dist <= 3.8;     // stun web: pin them, then crit-chain
+        boolean stun = false;                                                        // no stun webs: nobody can be hit inside a web
         if (!stun && dist < 2.6) return;
         double p = c.prof.utility * (retreating ? 0.5 : chasing ? 0.35 : stun ? 0.5 : 0.06) * (0.5 + 0.5 * c.prof.skill) * c.prof.webAff;
         if (c.rng.nextDouble() >= p) return;
