@@ -29,6 +29,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private MarchManager march;
     private SpeechManager speech;
     private SurroundManager surround;
+    private RetreatManager retreat;
     private int leftCount;
     private SequenceRecorder recorder;
     private TraitInfo traitInfo;
@@ -43,6 +44,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     MarchManager march() { return march; }
     SpeechManager speech() { return speech; }
     SurroundManager surround() { return surround; }
+    RetreatManager retreat() { return retreat; }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
 
@@ -67,6 +69,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         march.load();
         speech = new SpeechManager(this);
         surround = new SurroundManager(this);
+        retreat = new RetreatManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
         recorder = new SequenceRecorder(this);
@@ -92,6 +95,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     public void onDisable() {
         CombatLog.stopAll();
         if (surround != null) surround.stopAll();
+        if (retreat != null) retreat.stopAll();
         if (names != null) names.stop();
         if (march != null) march.stopAll();
         if (speech != null) speech.stop(null);
@@ -157,7 +161,13 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         double chance = getConfig().getDouble("death-leave-chance", 100.0 / 3.0);
         if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) {
             leftCount++;
-            getServer().getScheduler().runTaskLater(this, () -> n.destroy(), 20L);   // leaves the game 1 second after dying - gone for good, can't be respawned
+            final String name = org.bukkit.ChatColor.stripColor(n.getName());
+            getServer().getScheduler().runTaskLater(this, () -> {                // leaves the game 1 second after dying - gone for good, can't be respawned
+                n.destroy();
+                if (getConfig().getBoolean("leave-message", true))           // the vanilla yellow "<name> left the game"
+                    getServer().sendMessage(net.kyori.adventure.text.Component.translatable("multiplayer.player.left",
+                            net.kyori.adventure.text.format.NamedTextColor.YELLOW, net.kyori.adventure.text.Component.text(name)));
+            }, 20L);
         }
     }
 }

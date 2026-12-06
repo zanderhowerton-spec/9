@@ -34,6 +34,7 @@ army-default-mix: "20/50/30"  # beginner/average/expert skill split when mix= is
 army-vulnerable: true       # army NPCs can take damage and die (dead ones stay dead until /npcx army respawn)
 army-drop-items: true       # dead army NPCs drop their whole kit (set false for no drops)
 death-leave-chance: 33.3    # % chance ANY NPC with NPCLife leaves the game 1 second after dying (1 in 3)
+leave-message: true         # show the vanilla yellow "<name> left the game" message when one leaves
 
 # ---- PvP combat AI (/npcx combat ...) - every value can be tuned here ----
 combat:
@@ -57,11 +58,64 @@ combat:
   ping-ms: 20                # simulated ping: the NPC's swings and reactions arrive this much later on average (0 = none)
   potion-throw-volume: 0.2   # NPC splash-potion throw sound (vanilla is 0.5)
   potion-break-volume: 1.6   # extra glass-break sound when an NPC's potion lands (0 = only vanilla's)
+  unweb-water-chance: 0.4    # opponent stuck in a web (can't be hit through it): chance to water it instead of breaking the bottom web
+  retreat-calm-view: 8       # for a while after a retreat, NPCs only fight enemies this close
   simulate-natural-regen: true   # if the server doesn't regenerate NPCs naturally, apply vanilla's hunger/saturation regen rules
   friendly-fire: false
   attack-creative: false     # attack players in creative mode?
   revenge: true              # fight back against anyone who hits them
   cleanup-seconds: 60        # webs / bridge blocks NPCs placed disappear after this long
+
+# ---- surround (/npcx army surround) ----
+# The ring forms round where the leader stood when the order was given. It doesn't follow them - they can walk out.
+surround:
+  radius: 0                  # inner ring distance from the leader in blocks (0 = auto: grows with the army between min and max). /npcx army surround size <blocks|auto>
+  min-radius: 5.0
+  max-radius: 9.0
+  min-distance: 4.5          # nobody ever stands closer than this
+  spacing-min: 2.3           # blocks between neighbours on a ring (random in this range)
+  spacing-max: 3.2
+  ring-gap: 2.8              # big armies make extra, looser rings this much further out
+  eat-gap-min-seconds: 6     # soldiers eat one at a time, with a random gap between them
+  eat-gap-max-seconds: 20
+
+# ---- follow (/npcx army follow) - the same loose ring, but it moves with the leader ----
+follow:
+  radius: 0                  # 0 = auto. /npcx army follow size <blocks|auto>
+  min-radius: 3.0
+  max-radius: 7.0
+  min-distance: 2.5
+  spacing-min: 2.0
+  spacing-max: 3.0
+  ring-gap: 2.5
+  eat-gap-min-seconds: 6
+  eat-gap-max-seconds: 20
+
+# ---- retreat (/npcx army retreat) ----
+retreat:
+  distance: 40               # how far they run (distance= overrides)
+  sprint-jump-chance: 0.85   # share of soldiers that sprint-jump (the rest sprint)
+  pearl-chance: 0.35         # an enemy within pearl-if-enemy-within blocks: chance to throw ONE pearl away (they conserve pearls)
+  pearl-if-enemy-within: 7
+  calm-seconds: 30           # after arriving they won't run back into the fight for this long (they still fight what is right on them)
+  max-seconds: 60
+  detect-range: 64           # no from=: they run from the hostiles within this range
+
+# ---- getting out of holes (any NPC: fighting, marching, surrounding, following, wandering) ----
+escape:
+  enabled: true
+  stuck-seconds: 2           # stuck this long (and really boxed in) before it climbs out
+  weight-build: 1.0          # how often each way out is picked: pillar up with blocks...
+  weight-break: 1.0          # ...dig a staircase out...
+  weight-wind: 0.8           # ...wind charge out...
+  weight-pearl: 0.15         # ...or pearl out (pearls are the last resort)
+  max-break-ticks: 100       # won't try to break a block that takes longer than this with its best tool
+  max-pillar: 14
+  max-dig-steps: 10
+  give-up-seconds: 20
+  remove-placed-blocks: true # pillar blocks disappear after combat.cleanup-seconds
+  restore-broken-blocks: true   # blocks it broke to get out come back after restore-seconds
+  restore-seconds: 120
 
 # ---- marching ----
 march-teleport-stragglers: true   # an NPC stuck for ~5 s and far from its slot is teleported to it

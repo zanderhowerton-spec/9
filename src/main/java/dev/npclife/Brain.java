@@ -87,6 +87,11 @@ final class Brain {
     boolean scripted;                                        // marching / giving a speech: autonomous wandering is paused
     private final Combat combat;
     private final SprintJumper jumper = new SprintJumper();
+    final HoleEscape escape = new HoleEscape(this);
+    boolean eatManaged;                                      // a surround/follow/retreat decides when this NPC may eat (so they don't all eat at once)
+    private long lastNavAt = -1000, fzTicks;
+    private Location lastNavGoal;
+    private double fzY = Double.NaN, fzVy;
     private boolean travelJump;
     private long now, nextThink, nextJump, nextSpam, nextBoundary, outsideSince = -1, lastPosTick;
     private double forcedSec = -1;
@@ -182,6 +187,14 @@ final class Brain {
         if (!seqChecked) { seqChecked = true; t.resumeSequence(); }
         if (now >= nextHomeCheck) { nextHomeCheck = now + 20 + rng.nextInt(10); homing(e); }
         foodTick(e);
+        freezeTick(e);
+        if (nav().isNavigating()) { lastNavAt = now; Location g = nav().getTargetAsLocation(); if (g != null) lastNavGoal = g; }
+        if (e instanceof Player pe) {
+            Entity tg = combat.target;
+            boolean fightFar = tg != null && tg.isValid() && tg.getWorld() == e.getWorld() && tg.getLocation().distance(e.getLocation()) > 4;
+            Location goal = fightFar ? tg.getLocation() : lastNavGoal;
+            if (escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
+        }
         if (combat.tick(now, e)) return;                      // fighting (or a combat emergency): combat owns this NPC
         if (travelJump && e instanceof Player tp) jumper.tick(this, tp, now);
         boolean busy = !slots.isEmpty() || lookOn || manualHop || sprintJump || seq != null || useCont || useUntil > 0;
@@ -917,7 +930,7 @@ final class Brain {
             double rate = 0.03 * cfg.getDouble("hunger-rate", 1.0) * (sprinting ? 3.0 : nav().isNavigating() ? 1.3 : 0.7);
             satiety = Math.max(0, satiety - rate);
         }
-        if (satiety <= cfg.getDouble("eat-below", 6) && now >= nextEat && canEatNow()) startEat(e);
+        if (!eatManaged && satiety <= cfg.getDouble("eat-below", 6) && now >= nextEat && canEatNow()) startEat(e);
     }
 
     private boolean canEatNow() {
@@ -968,6 +981,64 @@ final class Brain {
 
     private void restoreHand() {
         t.getNPC().getOrAddTrait(Equipment.class).set(Equipment.EquipmentSlot.HAND, eatOrig == null ? new ItemStack(Material.AIR) : eatOrig);
+    }
+
+    boolean hungry() { return satiety >= 0 && satiety <= NPCLifePlugin.get().getConfig().getDouble("eat-below", 6); }
+    boolean eatingNow() { return eating; }
+    boolean escaping() { return escape.active(); }
+
+    // ---------------------------------------------------------------- stuck-in-the-air watchdog
+    /**
+     * Now and then a Citizens player NPC stops getting physics mid-air and just hangs there. If it hasn't moved up or down
+     * for a few ticks with nothing under it (not in water, on a ladder, in a web, levitating...), it is let down by hand,
+     * falling like vanilla gravity until it lands.
+     */
+    private void freezeTick(Entity e) {
+        Location l = e.getLocation();
+        if (supported(e, l) || Double.isNaN(fzY) || Math.abs(l.getY() - fzY) > 0.003) { fzTicks = 0; fzVy = 0; fzY = l.getY(); return; }
+        if (++fzTicks < 6) return;
+        if (fzTicks == 6) {
+            if (nav().isNavigating()) nav().cancelNavigation();
+            combat.log("FROZEN in the air at y=" + Combat.fmt(l.getY()) + " - letting it fall");
+        }
+        fzVy = Math.max(-3.92, (fzVy - 0.08) * 0.98);
+        World w = l.getWorld();
+        double ny = l.getY() + fzVy;
+        for (int by = (int) Math.floor(l.getY()); by >= (int) Math.floor(ny) && by > w.getMinHeight(); by--) {   // stop on the first block below
+            Block bl = w.getBlockAt(l.getBlockX(), by, l.getBlockZ());
+            if (!bl.isPassable() || bl.isLiquid()) {
+                double top = bl.isLiquid() ? by + 0.9 : bl.getBoundingBox().getMaxY();
+                if (top <= l.getY() + 1e-3) { ny = Math.max(ny, top); break; }
+            }
+        }
+        Location to = l.clone();
+        to.setY(ny);
+        e.teleport(to);
+        e.setFallDistance(e.getFallDistance() + (float) -fzVy);
+        fzY = ny;
+    }
+
+    private static boolean supported(Entity e, Location l) {
+        if (e.isOnGround() || e.isInWater() || e.isInsideVehicle()) return true;
+        if (e instanceof LivingEntity le) {
+            if (le.isClimbing() || le.isGliding() || le.isRiptiding() || le.isSwimming()) return true;
+            for (org.bukkit.potion.PotionEffect pe : le.getActivePotionEffects()) {
+                String k = pe.getType().getKey().getKey();
+                if (k.equals("levitation") || k.equals("slow_falling")) return true;
+            }
+        }
+        if (e instanceof Player p && (p.isFlying() || p.getGameMode() == GameMode.SPECTATOR)) return true;
+        if (Los.inWeb(e)) return true;
+        World w = l.getWorld();
+        org.bukkit.util.BoundingBox bb = e.getBoundingBox();
+        double y = bb.getMinY() - 0.06;
+        for (double x : new double[]{bb.getMinX() + 0.01, bb.getMaxX() - 0.01})
+            for (double z : new double[]{bb.getMinZ() + 0.01, bb.getMaxZ() - 0.01}) {
+                Block bl = w.getBlockAt((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+                Material m = bl.getType();
+                if (!bl.isPassable() || bl.isLiquid() || m == Material.SCAFFOLDING || m == Material.POWDER_SNOW || m == Material.COBWEB) return true;
+            }
+        return false;
     }
 
     void eatNow() {

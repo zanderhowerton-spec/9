@@ -37,9 +37,18 @@ final class SurroundManager {
         final Map<Integer, Long> retargetAt = new HashMap<>();
         final Map<Integer, Boolean> jumpy = new HashMap<>();
         final UUID starter;
+        final boolean follow;                 // follow: the ring moves with the leader. surround: it stays where it was formed
+        final Location anchor;                // surround: the middle of the ring (the leader can walk out - nobody stops them)
+        final double size;                    // inner ring radius from the command (0 = config / automatic)
         int lastCount;
-        long driftAt;
-        Ring(Entity leader, List<LifeTrait> members, UUID starter) { this.leader = leader; this.members = members; this.starter = starter; }
+        double floorR = 4.5;
+        long driftAt, nextEatAt;
+        Ring(Entity leader, List<LifeTrait> members, UUID starter, boolean follow, double size) {
+            this.leader = leader; this.members = members; this.starter = starter; this.follow = follow; this.size = size;
+            this.anchor = follow ? null : leader.getLocation().clone();
+        }
+        Location center() { return follow || anchor == null ? leader.getLocation() : anchor; }
+        String key() { return follow ? "follow" : "surround"; }
     }
 
     private final NPCLifePlugin plugin;
@@ -49,17 +58,27 @@ final class SurroundManager {
 
     SurroundManager(NPCLifePlugin plugin) { this.plugin = plugin; }
 
-    int start(CommandSender s, Entity leader, List<LifeTrait> soldiers) {
+    int start(CommandSender s, Entity leader, List<LifeTrait> soldiers) { return start(s, leader, soldiers, false, 0); }
+
+    private double cfg(Ring r, String k, double d) {
+        return plugin.getConfig().getDouble(r.key() + "." + k, plugin.getConfig().getDouble("surround." + k, d));
+    }
+
+    /** follow=true: the soldiers gather round the leader and come along wherever it goes (still no attacking). */
+    int start(CommandSender s, Entity leader, List<LifeTrait> soldiers, boolean follow, double size) {
         List<LifeTrait> members = new ArrayList<>();
         for (LifeTrait t : soldiers)
             if (t.getNPC().isSpawned() && t.getNPC().getEntity() != leader && t.getNPC().getEntity().getWorld() == leader.getWorld()) members.add(t);
         if (members.isEmpty()) return 0;
-        release(members);                                                        // one job at a time: leave any other ring / march
+        release(members);                                                        // one job at a time: leave any other ring / march / retreat
         plugin.march().release(members);
-        Ring r = new Ring(leader, members, s instanceof Player p ? p.getUniqueId() : null);
+        plugin.retreat().release(members);
+        Ring r = new Ring(leader, members, s instanceof Player p ? p.getUniqueId() : null, follow, size);
+        r.nextEatAt = plugin.brains().now() + 60 + rng.nextInt(120);
         for (LifeTrait t : members) {
             Brain b = t.brain();
-            b.combat().suppressed = true;                                        // never hits or targets anyone while surrounding
+            b.combat().suppressed = true;                                        // never hits or targets anyone while surrounding / following
+            b.eatManaged = true;                                                 // the ring lets them eat one at a time
             b.scriptBegin();
             r.jumpy.put(t.getNPC().getId(), rng.nextDouble() < 0.85);            // most sprint-jump to their spot
         }
@@ -77,6 +96,20 @@ final class SurroundManager {
         return n;
     }
 
+    /** Stops only surround rings (follow=false) or only follow groups (follow=true). Returns how many soldiers were freed. */
+    int stop(boolean follow) {
+        int n = 0;
+        for (Iterator<Ring> it = rings.iterator(); it.hasNext();) {
+            Ring r = it.next();
+            if (r.follow != follow) continue;
+            n += r.members.size();
+            end(r);
+            it.remove();
+        }
+        if (rings.isEmpty() && task != null) { task.cancel(); task = null; }
+        return n;
+    }
+
     /** Takes these soldiers out of any ring (another job takes over). */
     void release(List<LifeTrait> ts) {
         for (Ring r : rings) for (LifeTrait t : ts) if (r.members.remove(t)) free(t);
@@ -86,6 +119,7 @@ final class SurroundManager {
     private void free(LifeTrait t) {
         Brain b = t.brain();
         b.combat().suppressed = false;
+        b.eatManaged = false;
         if (t.getNPC().isSpawned() && b.navigator().isNavigating()) b.navigator().cancelNavigation();
         b.setManualSprint(false);
         b.stopLook();
@@ -101,8 +135,14 @@ final class SurroundManager {
         r.lastCount = n;
         r.slots.clear();
         List<Slot> slots = new ArrayList<>();
-        double gap = 2.3 + rng.nextDouble() * 0.9;                               // blocks between neighbours on a ring
-        double radius = Math.max(5.0, Math.min(9.0, n * gap / (2 * Math.PI))) + rng.nextDouble() * 1.2;   // never in the leader's face
+        double gMin = cfg(r, "spacing-min", 2.3), gMax = Math.max(gMin, cfg(r, "spacing-max", 3.2));
+        double gap = gMin + rng.nextDouble() * (gMax - gMin);                   // blocks between neighbours on a ring
+        double minR = cfg(r, "min-radius", r.follow ? 3.0 : 5.0), maxR = Math.max(minR, cfg(r, "max-radius", r.follow ? 7.0 : 9.0));
+        double fixed = r.size > 0 ? r.size : cfg(r, "radius", 0);
+        double radius = fixed > 0 ? fixed + (rng.nextDouble() - 0.5) * 0.8
+                : Math.max(minR, Math.min(maxR, n * gap / (2 * Math.PI))) + rng.nextDouble() * 1.2;   // never in the leader's face
+        double floorR = Math.max(1.5, Math.min(radius - 0.5, cfg(r, "min-distance", r.follow ? 2.5 : 4.5)));
+        double ringGap = cfg(r, "ring-gap", 2.8);
         int left = n;
         while (left > 0) {
             int cap = Math.max(4, (int) (2 * Math.PI * radius / gap));
@@ -118,14 +158,15 @@ final class SurroundManager {
                 acc += w[i];
                 sl.ang = base + (acc / sum) * Math.PI * 2 + (rng.nextDouble() - 0.5) * 0.15;
                 sl.r = radius + (rng.nextDouble() - 0.5) * 1.8 + (rng.nextDouble() < 0.12 ? (rng.nextBoolean() ? 1.3 : -1.0) : 0);   // a few step out of line
-                sl.r = Math.max(4.5, sl.r);
+                sl.r = Math.max(floorR, sl.r);
                 slots.add(sl);
             }
             left -= k;
-            radius += 2.8 + rng.nextDouble() * 1.2;                              // next (looser) ring
+            radius += ringGap + rng.nextDouble() * 1.2;                          // next (looser) ring
         }
         // give each soldier the slot whose angle is closest to where it already stands (nobody crosses through the middle)
-        Location c = r.leader.getLocation();
+        r.floorR = floorR;
+        Location c = r.center();
         List<LifeTrait> byAngle = new ArrayList<>(r.members);
         byAngle.sort(Comparator.comparingDouble(t -> angleOf(c, t.getNPC().getEntity().getLocation())));
         slots.sort(Comparator.comparingDouble(sl -> norm(sl.ang)));
@@ -157,19 +198,21 @@ final class SurroundManager {
         for (Iterator<Ring> it = rings.iterator(); it.hasNext();) {
             Ring r = it.next();
             if (!r.leader.isValid() || r.leader.isDead()) { end(r); it.remove(); notify(r, "The leader is gone - the soldiers stand down."); continue; }
+            if (r.follow && r.leader instanceof Player lp && !lp.isOnline()) { end(r); it.remove(); continue; }
             for (Iterator<LifeTrait> mi = r.members.iterator(); mi.hasNext();) {
                 LifeTrait t = mi.next();
-                if (!t.getNPC().isSpawned() || t.getNPC().getEntity().getWorld() != r.leader.getWorld()) { free(t); mi.remove(); }
+                if (!t.getNPC().isSpawned() || t.getNPC().getEntity().getWorld() != r.center().getWorld()) { free(t); mi.remove(); }
             }
             if (r.members.isEmpty()) { it.remove(); continue; }
             if (r.members.size() != r.lastCount) assign(r);                    // someone fell: re-randomize for the soldiers left
             if (now >= r.driftAt) {                                              // the ring slowly shifts - nobody stands perfectly still in line
                 for (Slot sl : r.slots.values()) {
                     if (rng.nextDouble() < 0.35) sl.ang += (rng.nextDouble() - 0.5) * 0.25;
-                    if (rng.nextDouble() < 0.25) sl.r = Math.max(4.5, sl.r + (rng.nextDouble() - 0.5) * 0.8);
+                    if (rng.nextDouble() < 0.25) sl.r = Math.max(r.floorR, sl.r + (rng.nextDouble() - 0.5) * 0.8);
                 }
                 r.driftAt = now + 160 + rng.nextInt(240);
             }
+            eatTurns(r, now);
             for (LifeTrait t : r.members) drive(r, t, now);
         }
         if (rings.isEmpty() && task != null) { task.cancel(); task = null; }
@@ -179,20 +222,22 @@ final class SurroundManager {
         Slot sl = r.slots.get(t.getNPC().getId());
         if (sl == null) return;
         Brain b = t.brain();
+        if (b.escaping()) return;                                                // climbing out of a hole first
         Entity e = t.getNPC().getEntity();
-        Location c = r.leader.getLocation(), here = e.getLocation();
+        Location c = r.center(), here = e.getLocation();
         World w = c.getWorld();
         double tx = c.getX() + Math.cos(sl.ang) * sl.r, tz = c.getZ() + Math.sin(sl.ang) * sl.r;
         double d = Math.hypot(here.getX() - tx, here.getZ() - tz);
         double fromLeader = Math.hypot(here.getX() - c.getX(), here.getZ() - c.getZ());
         Navigator nav = b.navigator();
-        if (d < 1.4 && fromLeader >= 4.0) {                                      // in place: stop and watch the leader
+        if (d < 1.4 && fromLeader >= r.floorR - 0.6) {                          // in place: stop and watch the leader
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
             b.setTravelJump(false);
             if (now >= r.retargetAt.getOrDefault(t.getNPC().getId(), 0L)) {
                 r.retargetAt.put(t.getNPC().getId(), now + 40 + rng.nextInt(60));
-                b.manualLookEntity(r.leader);
+                if (r.leader.getWorld() == here.getWorld() && r.leader.getLocation().distance(here) < 40) b.manualLookEntity(r.leader);
+                else b.stopLook();
             }
             return;
         }
@@ -208,6 +253,18 @@ final class SurroundManager {
         nav.setTarget(goal);
         b.setManualSprint(far);
         b.setTravelJump(far && r.jumpy.getOrDefault(t.getNPC().getId(), true));   // most sprint-jump there - no pearls wasted on getting into position
+    }
+
+    /** Nobody eats at the same time as anyone else in the ring: one hungry soldier now and then, in a random order. */
+    private void eatTurns(Ring r, long now) {
+        if (now < r.nextEatAt) return;
+        for (LifeTrait t : r.members) if (t.brain().eatingNow()) { r.nextEatAt = now + 20; return; }
+        List<LifeTrait> hungry = new ArrayList<>();
+        for (LifeTrait t : r.members) if (t.brain().hungry() && !t.brain().escaping()) hungry.add(t);
+        if (hungry.isEmpty()) { r.nextEatAt = now + 40; return; }
+        hungry.get(rng.nextInt(hungry.size())).brain().eatNow();
+        double min = cfg(r, "eat-gap-min-seconds", 6), max = Math.max(min, cfg(r, "eat-gap-max-seconds", 20));
+        r.nextEatAt = now + 44 + (long) ((min + rng.nextDouble() * (max - min)) * 20);
     }
 
     private void notify(Ring r, String msg) {

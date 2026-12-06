@@ -1,5 +1,5 @@
 name: NPCLife
-version: ${project.version}
+version: 0.9.8
 main: dev.npclife.NPCLifePlugin
 api-version: '1.21'
 depend: [Citizens]

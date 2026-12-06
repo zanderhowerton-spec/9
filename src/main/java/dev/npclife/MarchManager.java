@@ -212,6 +212,8 @@ final class MarchManager {
                        double speed, String formation, double spacing, boolean sprintJump) {
         World w = members.get(0).getNPC().getEntity().getWorld();
         if (pts.get(0).getWorld() != w) { LifeCommand.err(s, "The NPCs and the route are in different worlds."); return; }
+        plugin.surround().release(members);                                         // one job per NPC: leave any ring / retreat
+        plugin.retreat().release(members);
         for (March m : marches) m.members.removeIf(t -> members.contains(t));          // one march per NPC
         marches.removeIf(m -> m.members.isEmpty());
         March m = new March(w, members, pts, loop, keepHome, sprint, speed, s instanceof Player p ? p.getUniqueId() : null);

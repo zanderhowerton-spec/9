@@ -58,6 +58,8 @@ final class ArmyCommand {
                 case "spread" -> spread(s, a);
                 case "leader" -> leader(s, a);
                 case "surround" -> surround(s, a);
+                case "follow" -> follow(s, a);
+                case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
                 default -> help(s);
             }
@@ -72,7 +74,9 @@ final class ArmyCommand {
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
                 "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill]   <gray>- names come from real Minecraft accounts</gray>",
                 "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
-                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] | army surround stop   <gray>- gather round the enemy leader, no attacking</gray>",
+                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto]   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
+                "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto]   <gray>- the army rings round its leader and comes along, no attacking</gray>",
+                "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
                 "army march <route|here|x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
@@ -383,7 +387,8 @@ final class ArmyCommand {
 
     private void surround(CommandSender s, String[] a) {
         if (a.length < 3) { LifeCommand.err(s, "/npcx army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all]  |  army surround stop"); return; }
-        if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stopAll(); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
+        if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(false); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
+        if (a[2].equalsIgnoreCase("size")) { ringSize(s, a, "surround"); return; }
         Entity leader = Bukkit.getPlayerExact(a[2]);
         if (leader == null) {
             UUID id = pl.teams().leaderOf(a[2]);
@@ -397,9 +402,89 @@ final class ArmyCommand {
         else if (opt.containsKey("army")) soldiers = armyMembers(opt.get("army"));
         else if (Arrays.asList(a).contains("all")) soldiers = armyMembers(null);
         else soldiers = lc.targets(s);
-        int n = pl.surround().start(s, leader, soldiers);
+        double size = 0;
+        try { if (opt.containsKey("size")) size = Math.max(1.5, Double.parseDouble(opt.get("size"))); } catch (NumberFormatException ex) { LifeCommand.err(s, "size= must be a number of blocks."); return; }
+        int n = pl.surround().start(s, leader, soldiers, false, size);
         if (n == 0) LifeCommand.err(s, "Nobody to surround with (select your army, or add team=<name> / army=<name> / all).");
         else LifeCommand.say(s, "<white>" + n + "</white> soldier(s) move in to surround <white>" + leader.getName() + "</white> - they won't attack. <gray>/npcx army surround stop</gray>");
+    }
+
+    /** army surround|follow size [blocks|auto]: the inner ring's distance from the leader, saved to config.yml. */
+    private void ringSize(CommandSender s, String[] a, String key) {
+        if (a.length < 4) {
+            double r = pl.getConfig().getDouble(key + ".radius", 0);
+            LifeCommand.say(s, key + " size: <white>" + (r > 0 ? r + " blocks" : "auto (" + pl.getConfig().getDouble(key + ".min-radius", 5) + "-" + pl.getConfig().getDouble(key + ".max-radius", 9) + " blocks, grows with the army)") + "</white>");
+            return;
+        }
+        double v = 0;
+        if (!a[3].equalsIgnoreCase("auto")) {
+            try { v = Math.max(1.5, Math.min(64, Double.parseDouble(a[3]))); } catch (NumberFormatException ex) { LifeCommand.err(s, "Give a number of blocks, or auto."); return; }
+        }
+        pl.getConfig().set(key + ".radius", v);
+        pl.saveConfig();
+        LifeCommand.say(s, key + " size set to <white>" + (v > 0 ? v + " blocks" : "auto") + "</white> (saved). Takes effect next time a ring forms or someone falls.");
+    }
+
+    private List<LifeTrait> pickSoldiers(CommandSender s, String[] a, Map<String, String> opt) {
+        if (opt.containsKey("team")) return armyMembers(opt.get("team"));
+        if (opt.containsKey("army")) return armyMembers(opt.get("army"));
+        if (Arrays.asList(a).contains("all")) return armyMembers(null);
+        return null;
+    }
+
+    private void follow(CommandSender s, String[] a) {
+        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(true); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop following." : "Nobody is following anyone."); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("size")) { ringSize(s, a, "follow"); return; }
+        Map<String, String> opt = options(a, 2);
+        Entity leader = null;
+        String who = a.length >= 3 && !a[2].contains("=") && !a[2].equalsIgnoreCase("all") ? a[2] : "me";
+        if (who.equalsIgnoreCase("me")) { if (s instanceof Player p) leader = p; }
+        else {
+            leader = Bukkit.getPlayerExact(who);
+            if (leader == null) try { NPC n = CitizensAPI.getNPCRegistry().getById(Integer.parseInt(who)); if (n != null && n.isSpawned()) leader = n.getEntity(); } catch (NumberFormatException ex) { /* not an id */ }
+        }
+        if (leader == null) { LifeCommand.err(s, "/npcx army follow [me|player|npcId] [team=..|army=..|all] [size=blocks]  |  army follow stop"); return; }
+        List<LifeTrait> soldiers = pickSoldiers(s, a, opt);
+        if (soldiers == null) {                                                  // the groups this leader leads, else the selection
+            soldiers = new ArrayList<>();
+            for (Map.Entry<String, UUID> en : pl.teams().leaders().entrySet())
+                if (en.getValue().equals(leader.getUniqueId())) for (LifeTrait t : armyMembers(en.getKey())) if (!soldiers.contains(t)) soldiers.add(t);
+            if (soldiers.isEmpty()) soldiers = lc.targets(s);
+        }
+        double size = 0;
+        try { if (opt.containsKey("size")) size = Math.max(1.5, Double.parseDouble(opt.get("size"))); } catch (NumberFormatException ex) { LifeCommand.err(s, "size= must be a number of blocks."); return; }
+        int n = pl.surround().start(s, leader, soldiers, true, size);
+        if (n == 0) LifeCommand.err(s, "Nobody to follow with (make yourself leader: /npcx army leader set <team|army> me, or select your army, or add team=/army=/all).");
+        else LifeCommand.say(s, "<white>" + n + "</white> soldier(s) now follow <white>" + leader.getName() + "</white> - they won't attack. <gray>/npcx army follow stop</gray>");
+    }
+
+    private void retreat(CommandSender s, String[] a) {
+        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.retreat().stopAll(); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop retreating." : "Nobody is retreating."); return; }
+        Map<String, String> opt = options(a, 2);
+        List<LifeTrait> soldiers = pickSoldiers(s, a, opt);
+        if (soldiers == null) {
+            soldiers = new ArrayList<>();
+            if (s instanceof Player p)
+                for (Map.Entry<String, UUID> en : pl.teams().leaders().entrySet())
+                    if (en.getValue().equals(p.getUniqueId())) for (LifeTrait t : armyMembers(en.getKey())) if (!soldiers.contains(t)) soldiers.add(t);
+            if (soldiers.isEmpty()) soldiers = lc.targets(s);
+        }
+        List<Entity> enemies = new ArrayList<>();
+        if (opt.containsKey("from")) {
+            String enemy = opt.get("from");
+            Player named = Bukkit.getPlayerExact(enemy);
+            if (named != null) enemies.add(named);
+            else {
+                for (Entity e : pl.brains().pool()) { String ct = pl.teams().teamOf(e); if (ct != null && ct.equalsIgnoreCase(enemy)) enemies.add(e); }
+                for (LifeTrait t : armyMembers(null)) if (enemy.equalsIgnoreCase(t.armyName()) && t.getNPC().isSpawned() && !enemies.contains(t.getNPC().getEntity())) enemies.add(t.getNPC().getEntity());
+            }
+            if (enemies.isEmpty()) { LifeCommand.err(s, "No team, army or player called '" + enemy + "' is in the world right now."); return; }
+        }
+        double dist = pl.getConfig().getDouble("retreat.distance", 40);
+        try { if (opt.containsKey("distance")) dist = Math.max(8, Math.min(200, Double.parseDouble(opt.get("distance")))); } catch (NumberFormatException ex) { LifeCommand.err(s, "distance= must be a number."); return; }
+        int n = pl.retreat().start(s, soldiers, enemies, dist);
+        if (n == 0) LifeCommand.err(s, "Nobody to retreat (select your army, or add team=<name> / army=<name> / all).");
+        else LifeCommand.say(s, "<white>" + n + "</white> soldier(s) retreat! <gray>/npcx army retreat stop</gray>");
     }
 
     private void leaveChance(CommandSender s, String[] a) {
@@ -506,6 +591,8 @@ final class ArmyCommand {
             sorted.sort(Comparator.comparingDouble(v -> v.getLocation().distanceSquared(me.getLocation())));
             Entity pick = sorted.get(rng.nextInt(Math.min(5, sorted.size())));      // one of the nearest few: the army fans out instead of picking one victim
             if (!t.combatOn()) t.setCombatMode("on");
+            List<LifeTrait> one = List.of(t);
+            pl.surround().release(one); pl.retreat().release(one);
             t.brain().combat().chargeAt(pick);
             n++;
         }
@@ -573,7 +660,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "leavechance"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status")); }
@@ -581,7 +668,9 @@ final class ArmyCommand {
                 case "speech" -> out.addAll(List.of("stop", "density"));
                 case "spread" -> out.addAll(List.of("sparse", "normal", "dense"));
                 case "leader" -> out.addAll(List.of("set", "clear", "list"));
-                case "surround" -> { out.add("stop"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
+                case "follow" -> { out.addAll(List.of("me", "stop", "size", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
+                case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
+                case "surround" -> { out.add("stop"); out.add("size"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
                 case "names" -> out.addAll(List.of("reload", "refill"));
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }

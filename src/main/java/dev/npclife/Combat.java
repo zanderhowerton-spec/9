@@ -162,13 +162,13 @@ final class Combat {
         if (!(ent instanceof Player pl)) return false;
         now = nowTick;
         me = pl;
-        if (suppressed) { if (target != null) dropTarget(); return false; }   // surrounding: never attacks anyone
-        if (!t.combatOn()) { if (target != null) dropTarget(); return false; }
         if (prof == null || t.skill() != profSkill || !Objects.equals(t.style(), profStyle)) {
             profSkill = t.skill();
             profStyle = t.style();
             prof = CombatProfile.of(profSkill, profStyle, rng);
         }
+        if (suppressed) { if (target != null) dropTarget(); return false; }   // surrounding / following / retreating: never attacks anyone
+        if (!t.combatOn()) { if (target != null) dropTarget(); return false; }
         if (!aimInit) { Location l = pl.getLocation(); yaw = l.getYaw(); pitch = l.getPitch(); aimInit = true; }
         util.passive();
         if (now >= nextThink) { nextThink = now + prof.thinkTicks + rng.nextInt(3); think(); }
@@ -294,6 +294,7 @@ final class Combat {
         String myTeam = t.team();
         TeamManager tm = NPCLifePlugin.get().teams();
         double view = cfg("view-distance", 150);
+        if (now < calmUntil) view = Math.min(view, cfg("retreat-calm-view", 8));   // just retreated: only fights what is right on top of it
         Location here = me.getLocation();
         Entity best = null;
         double bestScore = Double.MAX_VALUE;
@@ -541,6 +542,7 @@ final class Combat {
 
     boolean logOn;
     boolean suppressed;
+    long calmUntil;
 
     void log(String line) { if (logOn && me != null) CombatLog.write(brain.npc(), now, line); }
 
@@ -750,8 +752,9 @@ final class Combat {
 
     /** A teammate met the enemy: drop what we're doing and go there. */
     void alertTarget(Entity v) {
-        if (prof == null || me == null || v == null || !v.isValid()) return;
+        if (prof == null || me == null || v == null || !v.isValid() || suppressed) return;
         long n = NPCLifePlugin.get().brains().now();
+        if (n < calmUntil && (v.getWorld() != me.getWorld() || dist(me, v) > cfg("retreat-calm-view", 8))) return;   // retreating / just retreated
         if (target == v) { alertUntil = Math.max(alertUntil, n + 20 * 40); return; }
         if (target != null && dist(me, target) < dist(me, v) * 0.7) return;     // already busy with something much closer
         alertUntil = n + 20 * 40;
@@ -923,6 +926,7 @@ final class Combat {
         if (prof == null || me == null || v == null || !v.isValid()) return;
         long n = NPCLifePlugin.get().brains().now();
         target = null;                                                          // the order wins over whatever it was doing
+        calmUntil = 0;
         revenge = v;                                                            // keeps this target even if its team isn't marked hostile
         revengeUntil = n + 20 * 90;
         alertTarget(v);

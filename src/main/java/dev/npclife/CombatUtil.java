@@ -124,6 +124,7 @@ final class CombatUtil {
         if (c.state == Combat.State.HEAL && !healing && now >= healCd && !throwing()) startHeal();
         if (healing || throwing() || c.shieldUp) return;                 // shielding: movement only, nothing else
         if (c.state == Combat.State.RETREAT && dist < 9) createGap(dist, frac);
+        if (targetTrapped && c.state != Combat.State.RETREAT && c.state != Combat.State.HEAL) unwebTarget(dist);
         tryWeb(dist, frac);
         tryWind(dist, frac);
         tryPearl(dist, frac);
@@ -540,10 +541,11 @@ final class CombatUtil {
         // otherwise it just walks out of the web, slowly
     }
 
-    private void escapeWithWater() {
+    private void escapeWithWater() { escapeWithWater(webBlock(c.me)); }
+
+    private void escapeWithWater(final Block web) {
         final Player p = c.me;
         final PlayerInventory inv = p.getInventory();
-        final Block web = webBlock(p);
         if (web == null) return;
         if (!Gear.holdMaterial(inv, Material.WATER_BUCKET)) return;
         final Vector center = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5);
@@ -563,8 +565,9 @@ final class CombatUtil {
         }));
     }
 
-    private void cutWeb() {
-        final Block web = webBlock(c.me);
+    private void cutWeb() { cutWeb(webBlock(c.me), true); }
+
+    private void cutWeb(final Block web, final boolean alsoAbove) {
         if (web == null) return;
         PlayerInventory inv = inv();
         int blade = Weapons.bestSlot(inv, Weapons.Kind.SWORD);
@@ -579,11 +582,55 @@ final class CombatUtil {
             later(tick, () -> { if (c.me.isValid() && web.getType() == Material.COBWEB) c.me.swingMainHand(); });   // swings the blade at it
         later(total, () -> {
             if (!c.me.isValid()) return;
-            if (web.getType() == Material.COBWEB) { web.setType(Material.AIR); c.me.swingMainHand(); }
+            if (web.getType() == Material.COBWEB) {
+                web.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, web.getLocation().add(0.5, 0.5, 0.5), 20, 0.3, 0.3, 0.3, web.getBlockData());
+                web.getWorld().playSound(web.getLocation().add(0.5, 0.5, 0.5), "block.wool.break", SoundCategory.BLOCKS, 1f, 0.8f);
+                web.setType(Material.AIR);
+                c.me.swingMainHand();
+            }
             Block up = web.getRelative(BlockFace.UP);
-            if (up.getType() == Material.COBWEB) up.setType(Material.AIR);
+            if (alsoAbove && up.getType() == Material.COBWEB) up.setType(Material.AIR);
             c.restoreWeaponLater(2);
         });
+    }
+
+    // ------------------------------------------------------------------ the target is webbed / bubbled: nobody can hit through a web,
+    // so clear it first - break the bottom web with the blade, or water it
+    private long unwebCd;
+
+    private static Block lowestWeb(Entity e, Location from) {
+        org.bukkit.util.BoundingBox bb = e.getBoundingBox();
+        World w = e.getWorld();
+        Block best = null;
+        for (int y = (int) Math.floor(bb.getMinY()); y <= (int) Math.floor(bb.getMaxY() - 1e-3); y++)
+            for (int x = (int) Math.floor(bb.getMinX()); x <= (int) Math.floor(bb.getMaxX() - 1e-3); x++)
+                for (int z = (int) Math.floor(bb.getMinZ()); z <= (int) Math.floor(bb.getMaxZ() - 1e-3); z++) {
+                    Block bl = w.getBlockAt(x, y, z);
+                    if (bl.getType() != Material.COBWEB) continue;
+                    if (best == null || y < best.getY() || (y == best.getY() && bl.getLocation().add(0.5, 0.5, 0.5).distanceSquared(from) < best.getLocation().add(0.5, 0.5, 0.5).distanceSquared(from))) best = bl;
+                }
+        return best;
+    }
+
+    /** Called while the target is stuck in a web: get in reach and clear the web (bottom one first) so it can be hit again. */
+    void unwebTarget(double dist) {
+        long now = c.now;
+        if (c.target == null || now < unwebCd || now < webBusyUntil || healing || throwing() || c.shieldUp) return;
+        Block web = lowestWeb(c.target, c.me.getEyeLocation());
+        if (web == null) return;
+        Location center = web.getLocation().add(0.5, 0.5, 0.5);
+        if (c.me.getEyeLocation().distance(center) > 4.5) return;                // walks closer first (block reach)
+        if (inWeb(c.me)) return;                                                  // its own web comes first
+        unwebCd = now + 6;
+        PlayerInventory inv = inv();
+        boolean water = Gear.findSlot(inv, Material.WATER_BUCKET) >= 0 && !c.me.getWorld().isUltraWarm();
+        boolean blade = hasBlade(inv);
+        if (!water && !blade) return;
+        webBusyUntil = now + 24;
+        boolean useWater = water && (!blade || c.rng.nextDouble() < Combat.cfg("unweb-water-chance", 0.4));
+        c.log("UNWEB target: " + (useWater ? "water" : "break") + " web at y=" + web.getY());
+        if (useWater) escapeWithWater(web);
+        else cutWeb(web, false);
     }
 
     private void tryWeb(double dist, double frac) {
