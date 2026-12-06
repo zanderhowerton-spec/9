@@ -131,7 +131,7 @@ final class Brain {
     /** A held-jump sprint jump: 0.42 up plus vanilla's 0.2 boost the way it's running. Returns false if it can't jump now. */
     boolean sprintHop() {
         Entity e = ent();
-        if (e == null || !canJump() || e.isInWater() || (e instanceof LivingEntity le && le.isClimbing())) return false;
+        if (e == null || !canJump() || e.isInWater() || (e instanceof LivingEntity le && le.isClimbing()) || !feetOnBlock(e)) return false;
         Vector v = e.getVelocity();
         Vector dir = new Vector(v.getX(), 0, v.getZ());
         if (dir.lengthSquared() > 0.0025) dir.normalize();
@@ -176,9 +176,26 @@ final class Brain {
         Active m = slots.get(Channel.MOVE);
         return m != null && (m.type == ActionType.WALK || m.type == ActionType.APPROACH || m.type == ActionType.FLEE);
     }
-    private boolean onGround(Entity e) {
-        if (e.isOnGround()) return true;
-        return e.getLocation().clone().subtract(0, 0.08, 0).getBlock().getType().isSolid() && e.getVelocity().getY() <= 0.1;
+    /**
+     * Really standing on something. Doesn't trust isOnGround(): for Citizens player NPCs it can stay "true" in mid-air, and
+     * jumping on that made NPCs jump again and again off nothing - climbing into the air and then dropping.
+     */
+    private boolean onGround(Entity e) { return feetOnBlock(e); }
+
+    static boolean feetOnBlock(Entity e) {
+        if (e.getVelocity().getY() > 0.05) return false;                         // still going up from a jump
+        org.bukkit.util.BoundingBox bb = e.getBoundingBox();
+        double y = bb.getMinY();
+        World w = e.getWorld();
+        for (double x : new double[]{bb.getMinX() + 0.001, bb.getMaxX() - 0.001})
+            for (double z : new double[]{bb.getMinZ() + 0.001, bb.getMaxZ() - 0.001})
+                for (double dy : new double[]{0.05, 0.55}) {                     // the block under the feet (and fences/walls, 1.5 tall)
+                    Block b = w.getBlockAt((int) Math.floor(x), (int) Math.floor(y - dy), (int) Math.floor(z));
+                    if (b.isPassable() || b.isLiquid()) continue;
+                    double top = b.getBoundingBox().getMaxY();
+                    if (top >= y - 0.06 && top <= y + 0.02) return true;
+                }
+        return false;
     }
     private boolean insideRadius(Location l) {
         Location c = t.center();
@@ -602,7 +619,7 @@ final class Brain {
     private boolean canJump() { return !"shopkeeper".equalsIgnoreCase(t.personalityName()); }
 
     private void jump(Entity e) {
-        if (!canJump()) return;
+        if (!canJump() || !feetOnBlock(e)) return;                               // never a jump off thin air
         Vector v = e.getVelocity();
         v.setY(0.42);
         e.setVelocity(v);
@@ -1038,7 +1055,7 @@ final class Brain {
     }
 
     private static boolean supported(Entity e, Location l) {
-        if (e.isOnGround() || e.isInWater() || e.isInsideVehicle()) return true;
+        if (feetOnBlock(e) || e.isInWater() || e.isInsideVehicle()) return true;
         if (e instanceof LivingEntity le) {
             if (le.isClimbing() || le.isGliding() || le.isRiptiding() || le.isSwimming()) return true;
             for (org.bukkit.potion.PotionEffect pe : le.getActivePotionEffects()) {

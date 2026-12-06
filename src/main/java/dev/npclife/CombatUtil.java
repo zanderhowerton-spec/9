@@ -435,7 +435,7 @@ final class CombatUtil {
         Player p = c.me;
         long now = c.now;
         if (pickupAt > 0 && now >= pickupAt) pickupWater();
-        boolean ground = p.isOnGround() || p.isInWater() || p.isClimbing();
+        boolean ground = Brain.feetOnBlock(p) || p.isInWater() || p.isClimbing();
         if (ground) {
             if (falling) {
                 falling = false; clutchIntent = false; windCushion = false; clutchDecided = false;

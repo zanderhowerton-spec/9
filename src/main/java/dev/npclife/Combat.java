@@ -514,7 +514,7 @@ final class Combat {
                     && !me.isInWater() && !target.isInWater()                                  // no crits in water
                     && (webbed || now < critBoostUntil || rng.nextDouble() < (prof.elite ? 1.0 : prof.has(0.75) ? 0.95 : prof.has(0.6) ? 0.6 : 0.35));
         }
-        if (now < pcritUntil && !me.isOnGround() && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
+        if (now < pcritUntil && !Brain.feetOnBlock(me) && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
         if (now < deflectUntil) { critPlan = false; critPlanFor = nextAttack; }                 // crit deflection: answer with a sprint hit, no jump
         boolean ready = now >= nextAttack;
         if (critPlan && grounded() && now >= nextAttack - 7 && now < nextAttack - 2 && hopFor != nextAttack) { hopFor = nextAttack; hop(); }
@@ -530,7 +530,7 @@ final class Combat {
         if (ready && hsPlan && prof.has(0.85) && combo == 0 && now >= aggroUntil && now >= deflectUntil && !critPlan && d > reach - 0.6
                 && now < nextAttack + 8 && enemyWeaponReady() && !enemySwungRecently()) return;
         if (critPlan && ready) {
-            boolean falling = !me.isOnGround() && (me.getFallDistance() > 0f || me.getVelocity().getY() < -0.03);
+            boolean falling = !Brain.feetOnBlock(me) && (me.getFallDistance() > 0f || me.getVelocity().getY() < -0.03);
             if (!falling && now < nextAttack + (prof.has(0.75) ? 6 : 10)) return;          // wait a moment for the descent
         }
         if (!tokenHeld && prof.aggression < 0.8 && d > 2.2 && now >= aggroUntil) return;                       // wait for a turn instead of dogpiling
@@ -633,7 +633,7 @@ final class Combat {
         miss = Math.min(0.6, miss * cfg("miss-scale", 1.0));
         boolean eliteHit = prof.elite && d <= reach + 0.05 && Los.clearForAttack(me, target);   // apex: perfect aim - a swing in reach always connects
         if (!eliteHit && (prof.elite || !geometric || rng.nextDouble() < miss)) { combo = 0; log("SWING miss d=" + fmt(d) + (geometric ? " (rolled miss)" : " (aim/reach/blocked)")); return; }
-        boolean crit = critPlan && !me.isOnGround() && me.getFallDistance() > 0f;
+        boolean crit = critPlan && !Brain.feetOnBlock(me) && me.getFallDistance() > 0f;
         if (crit) brain.setManualSprint(false);                                     // sprinting cancels a crit
         else if (prof.has(0.3) && !me.isSprinting() && rng.nextDouble() < 0.6 + prof.skill * 0.3) brain.setManualSprint(true);   // sprint hit: extra knockback
         util.nativeAttack(me, target);
@@ -803,7 +803,7 @@ final class Combat {
             deflectUntil = n + 7;
             reactionUntil = n;
             brain.setManualSprint(true);
-        } else if (prof != null && prof.has(0.7) && me.isOnGround() && rng.nextDouble() < 0.5 + prof.skill * 0.4)       // jump reset
+        } else if (prof != null && prof.has(0.7) && Brain.feetOnBlock(me) && rng.nextDouble() < 0.5 + prof.skill * 0.4)       // jump reset
             Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> { if (me != null && me.isValid()) hop(); }, 1L);
         if (prof != null && !deflect && damager == target && prof.has(0.75)) pcritUntil = n + 14;   // punish crit: the knockback lifts us - crit on the way down
         // most players block after taking a 2-hit combo - but not against an axe, which would just disable the shield
