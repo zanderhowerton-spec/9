@@ -888,20 +888,9 @@ final class Combat {
         if (state == State.PURSUE && prof.has(0.3)) chargeJump = true;           // not pearling (or pearl used): sprint-jump the whole way
         else if (now - lastPathTick > 40) chargeJump = rng.nextDouble() < clamp(0.45 + prof.aggression * 0.4 + (prof.has(0.3) ? 0.1 : 0), 0.3, 0.92);
         lastPathTick = now;
-        if (now >= hopPrevAt + 5) {                                             // how fast is it really moving?
-            Vector cur = me.getLocation().toVector();
-            movedFast = hopPrev != null && Math.hypot(cur.getX() - hopPrev.getX(), cur.getZ() - hopPrev.getZ()) > 0.9;   // ~sprint speed over 5 ticks
-            hopPrev = cur;
-            hopPrevAt = now;
-        }
-        boolean sprintingOnGround = me.isSprinting() && grounded() && movedFast;
-        if (sprintingOnGround) { if (sprintGroundSince < 0) sprintGroundSince = now; } else sprintGroundSince = -1;
         if (!chargeJump || !sprintWanted || shieldUp || !nav.isNavigating()) return;
-        if (sprintGroundSince >= 0 && now - sprintGroundSince >= 3 && now >= pursuitHopAt) {
-            hop();
-            pursuitHopAt = now + 5 + rng.nextInt(6);
-            sprintGroundSince = -1;                                             // must be sprinting on the ground again before the next jump
-        }
+        if (!me.isSprinting()) me.setSprinting(true);
+        if (now >= pursuitHopAt && grounded() && brain.sprintHop()) pursuitHopAt = now + 10;   // like holding jump: hops again on landing
     }
 
     /** Hard aggro: punishing a heal, pressing after its own totem pop, or under a charge order. */

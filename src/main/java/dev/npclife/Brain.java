@@ -127,6 +127,23 @@ final class Brain {
     net.citizensnpcs.api.npc.NPC npc() { return t.getNPC(); }
     boolean grounded() { Entity e = ent(); return e != null && onGround(e); }
     void hop() { Entity e = ent(); if (e != null) jump(e); }
+
+    /** A held-jump sprint jump: 0.42 up plus vanilla's 0.2 boost the way it's running. Returns false if it can't jump now. */
+    boolean sprintHop() {
+        Entity e = ent();
+        if (e == null || !canJump() || e.isInWater() || (e instanceof LivingEntity le && le.isClimbing())) return false;
+        Vector v = e.getVelocity();
+        Vector dir = new Vector(v.getX(), 0, v.getZ());
+        if (dir.lengthSquared() > 0.0025) dir.normalize();
+        else {
+            double yaw = Math.toRadians(e.getLocation().getYaw());
+            dir = new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
+        }
+        v.setY(0.42);
+        if (e instanceof Player p && p.isSprinting()) v.add(dir.multiply(0.2));
+        e.setVelocity(v);
+        return true;
+    }
     boolean canReach(Location dest) { return reachable(dest); }
 
     /** Stops whatever the NPC was doing so a fight / march / speech can take over. */
@@ -1092,7 +1109,7 @@ final class Brain {
         if (nav().isNavigating()) {
             if (e instanceof Player pl && !pl.isSprinting() && manualSprint && !eating && !manualSneak && !autoSneak) pl.setSprinting(true);
             boolean sprinting = e instanceof Player pl2 && pl2.isSprinting();
-            if (sprinting && moving10 && now >= nextJump && onGround(e)) { jump(e); nextJump = now + 20 + rng.nextInt(3); }   // only while sprinting
+            if (sprinting && now >= nextJump && onGround(e) && sprintHop()) nextJump = now + 10;   // holding jump: jumps again the moment it lands
         } else if (slots.get(Channel.MOVE) == null && now >= nextSJ) {
             nextSJ = now + 20;
             force(ActionType.WALK, -1);                      // keep travelling so it really sprint-jumps forward
