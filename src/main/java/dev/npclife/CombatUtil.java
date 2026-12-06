@@ -680,6 +680,7 @@ final class CombatUtil {
     }
 
     private void launchWind(Vector point) {
+        c.brainRef().launched(60);
         if (healing) return;
         c.lowerShield();
         PlayerInventory inv = inv();
@@ -711,6 +712,7 @@ final class CombatUtil {
     void windHit(Location at) {
         final Player p = c.me;
         if (p == null) return;
+        c.brainRef().launched(60);
         if (falling) p.setFallDistance(0f);
         later(2, () -> {
             if (!p.isValid() || p.getWorld() != at.getWorld() || p.getLocation().distance(at) > 3.0) return;
@@ -1089,6 +1091,7 @@ final class CombatUtil {
 
     /** Spear Lunge swap: turn away from the enemy, lunge out of reach, then swap back to the normal weapon. */
     private void lungeAway(Vector toEnemy) {
+        c.brainRef().launched(60);
         c.lowerShield();
         PlayerInventory inv = inv();
         int spear = Weapons.bestSlot(inv, Weapons.Kind.SPEAR);

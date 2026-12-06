@@ -153,6 +153,7 @@ final class Combat {
 
     boolean engaged() { return target != null; }
     boolean grounded() { return brain.grounded(); }
+    Brain brainRef() { return brain; }
     void hop() { brain.hop(); }
     void forceAim(float y, float p, int ticks) { ovYaw = y; ovPitch = p; aimOvUntil = now + ticks; ovSoft = false; }
     private boolean ovSoft;

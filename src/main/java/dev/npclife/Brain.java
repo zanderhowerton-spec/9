@@ -88,7 +88,12 @@ final class Brain {
     private final Combat combat;
     private final SprintJumper jumper = new SprintJumper();
     final HoleEscape escape = new HoleEscape(this);
-    boolean eatManaged;                                      // a surround/follow/retreat decides when this NPC may eat (so they don't all eat at once)
+    boolean eatManaged;
+    private long launchedUntil;
+    private int floatStops;
+    /** Something meant to throw this NPC into the air (its own wind charge / lunge / an explosion near it): don't hold it down. */
+    void launched(long ticks) { launchedUntil = Math.max(launchedUntil, now + ticks); }
+    int floatStops() { return floatStops; }                                      // a surround/follow/retreat decides when this NPC may eat (so they don't all eat at once)
     private long lastNavAt = -1000, fzTicks;
     private Location lastNavGoal;
     private double fzY = Double.NaN, fzVy;
@@ -222,6 +227,7 @@ final class Brain {
         if (now >= nextHomeCheck) { nextHomeCheck = now + 20 + rng.nextInt(10); homing(e); }
         foodTick(e);
         freezeTick(e);
+        floatGuard(e);
         if (nav().isNavigating()) { lastNavAt = now; Location g = nav().getTargetAsLocation(); if (g != null) lastNavGoal = g; }
         if (e instanceof Player pe) {
             Entity tg = combat.target;
@@ -1052,6 +1058,50 @@ final class Brain {
         e.teleport(to);
         e.setFallDistance(e.getFallDistance() + (float) -fzVy);
         fzY = ny;
+    }
+
+    /**
+     * Anti-float: a walking/jumping NPC can never be more than ~1.25 blocks above the ground on its way UP. If it is still
+     * rising higher than that with nothing that launched it (no wind charge, lunge, explosion, hit, levitation, elytra,
+     * water...), whatever pushed it is a glitch - the upward motion is cancelled so it comes straight back down.
+     */
+    private void floatGuard(Entity e) {
+        Vector v = e.getVelocity();
+        if (v.getY() <= 0.02 || now < launchedUntil || e.isInWater() || e.isInsideVehicle()) return;
+        if (e instanceof LivingEntity le) {
+            if (le.getNoDamageTicks() > 0 || le.isClimbing() || le.isGliding() || le.isRiptiding() || le.isSwimming()) return;
+            for (org.bukkit.potion.PotionEffect pe : le.getActivePotionEffects()) {
+                String k = pe.getType().getKey().getKey();
+                if (k.equals("levitation") || k.equals("jump_boost")) return;
+            }
+        }
+        if (e instanceof Player p && (p.isFlying() || p.getGameMode() == GameMode.SPECTATOR)) return;
+        if (Los.inWeb(e)) return;
+        double h = heightAboveGround(e, 3.0);
+        if (h <= NPCLifePlugin.get().getConfig().getDouble("float-guard-height", 1.6)) return;
+        v.setY(0);
+        e.setVelocity(v);
+        if (nav().isNavigating() && h > 2.5) nav().cancelNavigation();       // a navigation stuck pulling it up: drop it, it re-paths
+        floatStops++;
+        combat.log("FLOAT stopped: rising " + Combat.fmt(h) + " blocks above the ground with nothing launching it");
+    }
+
+    /** Distance from the feet down to the first block it could stand on (max = limit). */
+    private static double heightAboveGround(Entity e, double limit) {
+        org.bukkit.util.BoundingBox bb = e.getBoundingBox();
+        double y = bb.getMinY(), best = limit;
+        World w = e.getWorld();
+        for (double x : new double[]{bb.getMinX() + 0.001, bb.getMaxX() - 0.001})
+            for (double z : new double[]{bb.getMinZ() + 0.001, bb.getMaxZ() - 0.001})
+                for (int by = (int) Math.floor(y); by >= (int) Math.floor(y - limit) - 1; by--) {
+                    Block b = w.getBlockAt((int) Math.floor(x), by, (int) Math.floor(z));
+                    if (b.isPassable() && !b.isLiquid()) continue;
+                    double top = b.isLiquid() ? by + 0.9 : b.getBoundingBox().getMaxY();
+                    if (top > y + 0.01) continue;                                  // a block beside/at the feet, not under them
+                    best = Math.min(best, y - top);
+                    break;
+                }
+        return best;
     }
 
     private static boolean supported(Entity e, Location l) {

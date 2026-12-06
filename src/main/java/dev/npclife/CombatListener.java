@@ -85,6 +85,9 @@ final class CombatListener implements Listener {
     @EventHandler
     public void onProjectileHit(ProjectileHitEvent e) {
         Projectile pr = e.getEntity();
+        if (pr instanceof org.bukkit.entity.AbstractWindCharge) {               // anyone's wind charge: NPCs next to it may fly - that's real
+            for (Entity n : pr.getNearbyEntities(5, 5, 5)) { Combat nc = Combat.of(n); if (nc != null) nc.brainRef().launched(60); }
+        }
         if (!(pr.getShooter() instanceof Entity shooter)) return;
         Combat c = Combat.of(shooter);
         if (c == null) return;

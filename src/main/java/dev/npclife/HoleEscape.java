@@ -420,6 +420,7 @@ final class HoleEscape {
             }
             case 1 -> {
                 if (now - jumpAt < 2) return;
+                b.launched(80);
                 p.launchProjectile(WindCharge.class, new Vector(0, -1.5, 0));
                 throwSound(p, "entity.wind_charge.throw");
                 Gear.consume(p.getInventory(), p.getInventory().getHeldItemSlot(), 1);
