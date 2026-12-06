@@ -52,6 +52,14 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     public void onEnable() {
         instance = this;
         saveDefaultConfig();
+        // 0.9.10: the ring settings changed (old ones made it too spread out). Drop the old values so the new defaults apply.
+        boolean migrated = false;
+        for (String sec : new String[]{"surround", "follow"}) {
+            if (!getConfig().isSet(sec + ".spacing-min")) continue;
+            for (String k : new String[]{"spacing-min", "spacing-max", "min-radius", "max-radius", "min-distance", "ring-gap"}) getConfig().set(sec + "." + k, null);
+            migrated = true;
+        }
+        if (migrated) { saveConfig(); getLogger().info("Updated the surround/follow ring settings to the new tighter defaults."); }
         if (getServer().getPluginManager().getPlugin("Citizens") == null) {
             getLogger().severe("Citizens is not installed - disabling.");
             getServer().getPluginManager().disablePlugin(this);

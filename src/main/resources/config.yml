@@ -70,26 +70,28 @@ combat:
 
 # ---- surround (/npcx army surround) ----
 # The ring forms round where the leader stood when the order was given. It doesn't follow them - they can walk out.
+# Change these in game: /npcx army surround set <setting> <value>   (see them: /npcx army surround settings)
 surround:
-  radius: 0                  # inner ring distance from the leader in blocks (0 = auto: grows with the army between min and max). /npcx army surround size <blocks|auto>
-  min-radius: 5.0
-  max-radius: 9.0
-  min-distance: 4.5          # nobody ever stands closer than this
-  spacing-min: 2.3           # blocks between neighbours on a ring (random in this range)
-  spacing-max: 3.2
-  ring-gap: 2.8              # big armies make extra, looser rings this much further out
+  messiness: 0.2             # 0 = a neat, even circle ... 1 = very loose and uneven
+  spacing: 1.7               # blocks between neighbours on a ring
+  radius: 0                  # inner ring distance from the leader in blocks (0 = auto: just big enough to fit everyone)
+  min-radius: 3.5            # auto never makes the ring smaller than this...
+  max-radius: 10.0           # ...or bigger than this (more soldiers = extra rings further out)
+  min-distance: 3.0          # nobody ever stands closer to the leader than this
+  ring-gap: 2.0              # distance between rings in a big army
   eat-gap-min-seconds: 6     # soldiers eat one at a time, with a random gap between them
   eat-gap-max-seconds: 20
 
-# ---- follow (/npcx army follow) - the same loose ring, but it moves with the leader ----
+# ---- follow (/npcx army follow) - the same ring, but it moves with the leader ----
+# Change these in game: /npcx army follow set <setting> <value>
 follow:
-  radius: 0                  # 0 = auto. /npcx army follow size <blocks|auto>
-  min-radius: 3.0
+  messiness: 0.3
+  spacing: 1.8
+  radius: 0
+  min-radius: 2.5
   max-radius: 7.0
-  min-distance: 2.5
-  spacing-min: 2.0
-  spacing-max: 3.0
-  ring-gap: 2.5
+  min-distance: 2.0
+  ring-gap: 2.0
   eat-gap-min-seconds: 6
   eat-gap-max-seconds: 20
 

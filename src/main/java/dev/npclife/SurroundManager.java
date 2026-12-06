@@ -96,6 +96,13 @@ final class SurroundManager {
         return n;
     }
 
+    /** Re-lays every active ring of this kind with the current settings (after /npcx army surround|follow set ...). */
+    int reshape(boolean follow) {
+        int n = 0;
+        for (Ring r : rings) if (r.follow == follow) { assign(r); n++; }
+        return n;
+    }
+
     /** Stops only surround rings (follow=false) or only follow groups (follow=true). Returns how many soldiers were freed. */
     int stop(boolean follow) {
         int n = 0;
@@ -130,39 +137,42 @@ final class SurroundManager {
 
     // ------------------------------------------------------------------ the loose ring
     /** Lays out a fresh, imperfect ring for however many soldiers are left. */
+    /** 0 = a neat, even circle; 1 = very loose and uneven. */
+    private double mess(Ring r) { return Math.max(0, Math.min(1, cfg(r, "messiness", 0.2))); }
+
     private void assign(Ring r) {
         int n = r.members.size();
         r.lastCount = n;
         r.slots.clear();
         List<Slot> slots = new ArrayList<>();
-        double gMin = cfg(r, "spacing-min", 2.3), gMax = Math.max(gMin, cfg(r, "spacing-max", 3.2));
-        double gap = gMin + rng.nextDouble() * (gMax - gMin);                   // blocks between neighbours on a ring
-        double minR = cfg(r, "min-radius", r.follow ? 3.0 : 5.0), maxR = Math.max(minR, cfg(r, "max-radius", r.follow ? 7.0 : 9.0));
+        double m = mess(r);
+        double gap = Math.max(0.8, cfg(r, "spacing", 1.7)) * (1 + (rng.nextDouble() - 0.5) * 0.3 * m);   // blocks between neighbours on a ring
+        double minR = cfg(r, "min-radius", r.follow ? 2.5 : 3.5), maxR = Math.max(minR, cfg(r, "max-radius", r.follow ? 7.0 : 10.0));
         double fixed = r.size > 0 ? r.size : cfg(r, "radius", 0);
-        double radius = fixed > 0 ? fixed + (rng.nextDouble() - 0.5) * 0.8
-                : Math.max(minR, Math.min(maxR, n * gap / (2 * Math.PI))) + rng.nextDouble() * 1.2;   // never in the leader's face
-        double floorR = Math.max(1.5, Math.min(radius - 0.5, cfg(r, "min-distance", r.follow ? 2.5 : 4.5)));
-        double ringGap = cfg(r, "ring-gap", 2.8);
+        double radius = fixed > 0 ? fixed + (rng.nextDouble() - 0.5) * 1.6 * m
+                : Math.max(minR, Math.min(maxR, n * gap / (2 * Math.PI))) + rng.nextDouble() * 2.4 * m;   // sized to fit them shoulder to shoulder
+        double floorR = Math.max(1.5, Math.min(radius - 0.3, cfg(r, "min-distance", r.follow ? 2.0 : 3.0)));
+        double ringGap = cfg(r, "ring-gap", 2.0);
         int left = n;
         while (left > 0) {
-            int cap = Math.max(4, (int) (2 * Math.PI * radius / gap));
+            int cap = Math.max(3, (int) (2 * Math.PI * radius / gap));
             int k = Math.min(left, cap);
+            if (left - k > 0 && left - k < 3) k = left;                          // no ring of just 1-2 stragglers: squeeze them in
             double base = rng.nextDouble() * Math.PI * 2;
-            // uneven spacing: random weights instead of equal steps, so gaps differ
-            double[] w = new double[k];
+            double[] w = new double[k];                                          // uneven spacing (how uneven = messiness)
             double sum = 0;
-            for (int i = 0; i < k; i++) { w[i] = 0.6 + rng.nextDouble() * 0.8; sum += w[i]; }
+            for (int i = 0; i < k; i++) { w[i] = 1 + (rng.nextDouble() - 0.5) * 1.6 * m; sum += w[i]; }
             double acc = 0;
             for (int i = 0; i < k; i++) {
                 Slot sl = new Slot();
                 acc += w[i];
-                sl.ang = base + (acc / sum) * Math.PI * 2 + (rng.nextDouble() - 0.5) * 0.15;
-                sl.r = radius + (rng.nextDouble() - 0.5) * 1.8 + (rng.nextDouble() < 0.12 ? (rng.nextBoolean() ? 1.3 : -1.0) : 0);   // a few step out of line
+                sl.ang = base + (acc / sum) * Math.PI * 2 + (rng.nextDouble() - 0.5) * 0.3 * m;
+                sl.r = radius + (rng.nextDouble() - 0.5) * 3.6 * m + (rng.nextDouble() < 0.24 * m ? (rng.nextBoolean() ? 1.3 : -1.0) : 0);   // a few step out of line
                 sl.r = Math.max(floorR, sl.r);
                 slots.add(sl);
             }
             left -= k;
-            radius += ringGap + rng.nextDouble() * 1.2;                          // next (looser) ring
+            radius += ringGap + rng.nextDouble() * 1.2 * m;                      // next ring further out
         }
         // give each soldier the slot whose angle is closest to where it already stands (nobody crosses through the middle)
         r.floorR = floorR;
@@ -206,9 +216,10 @@ final class SurroundManager {
             if (r.members.isEmpty()) { it.remove(); continue; }
             if (r.members.size() != r.lastCount) assign(r);                    // someone fell: re-randomize for the soldiers left
             if (now >= r.driftAt) {                                              // the ring slowly shifts - nobody stands perfectly still in line
+                double m = mess(r);
                 for (Slot sl : r.slots.values()) {
-                    if (rng.nextDouble() < 0.35) sl.ang += (rng.nextDouble() - 0.5) * 0.25;
-                    if (rng.nextDouble() < 0.25) sl.r = Math.max(r.floorR, sl.r + (rng.nextDouble() - 0.5) * 0.8);
+                    if (rng.nextDouble() < 0.7 * m) sl.ang += (rng.nextDouble() - 0.5) * 0.5 * m;
+                    if (rng.nextDouble() < 0.5 * m) sl.r = Math.max(r.floorR, sl.r + (rng.nextDouble() - 0.5) * 1.6 * m);
                 }
                 r.driftAt = now + 160 + rng.nextInt(240);
             }
@@ -230,7 +241,8 @@ final class SurroundManager {
         double d = Math.hypot(here.getX() - tx, here.getZ() - tz);
         double fromLeader = Math.hypot(here.getX() - c.getX(), here.getZ() - c.getZ());
         Navigator nav = b.navigator();
-        if (d < 1.4 && fromLeader >= r.floorR - 0.6) {                          // in place: stop and watch the leader
+        double tol = 0.6 + 1.4 * mess(r);                                        // how close to its spot counts as "in place"
+        if (d < tol && fromLeader >= r.floorR - 0.6) {                            // in place: stop and watch the leader
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
             b.setTravelJump(false);
@@ -248,7 +260,7 @@ final class SurroundManager {
         if (goal == null) return;
         boolean far = d > 8;
         nav.getLocalParameters().speedModifier(far ? 1.3f : 1.0f);
-        nav.getLocalParameters().distanceMargin(0.8);
+        nav.getLocalParameters().distanceMargin(Math.min(0.8, tol * 0.6));
         nav.getLocalParameters().range((float) Math.max(30.0, d * 1.5));
         nav.setTarget(goal);
         b.setManualSprint(far);

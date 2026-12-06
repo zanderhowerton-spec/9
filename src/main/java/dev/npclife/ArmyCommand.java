@@ -74,8 +74,8 @@ final class ArmyCommand {
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
                 "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill|fix]   <gray>- names + skins of real accounts with real (non-default) skins; fix renames soldiers that have a default skin</gray>",
                 "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
-                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto]   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
-                "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto]   <gray>- the army rings round its leader and comes along, no attacking</gray>",
+                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto] | army surround set <setting> <value> | army surround settings | army surround reset   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
+                "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto] | army follow set|settings|reset   <gray>- the army rings round its leader and comes along, no attacking</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
@@ -397,6 +397,9 @@ final class ArmyCommand {
         if (a.length < 3) { LifeCommand.err(s, "/npcx army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all]  |  army surround stop"); return; }
         if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(false); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
         if (a[2].equalsIgnoreCase("size")) { ringSize(s, a, "surround"); return; }
+        if (a[2].equalsIgnoreCase("set")) { ringSet(s, a, "surround"); return; }
+        if (a[2].equalsIgnoreCase("settings")) { ringSettings(s, "surround"); return; }
+        if (a[2].equalsIgnoreCase("reset")) { ringReset(s, "surround"); return; }
         Entity leader = Bukkit.getPlayerExact(a[2]);
         if (leader == null) {
             UUID id = pl.teams().leaderOf(a[2]);
@@ -430,7 +433,75 @@ final class ArmyCommand {
         }
         pl.getConfig().set(key + ".radius", v);
         pl.saveConfig();
+        pl.surround().reshape(key.equals("follow"));
         LifeCommand.say(s, key + " size set to <white>" + (v > 0 ? v + " blocks" : "auto") + "</white> (saved). Takes effect next time a ring forms or someone falls.");
+    }
+
+    static final List<String> RING_KEYS = List.of("messiness", "spacing", "radius", "min-radius", "max-radius", "min-distance", "ring-gap",
+            "eat-gap-min-seconds", "eat-gap-max-seconds");
+    private static final Map<String, String> RING_INFO = Map.of(
+            "messiness", "0 = neat even circle, 1 = very loose (also 0-100%)",
+            "spacing", "blocks between neighbours",
+            "radius", "inner ring distance from the leader (auto = just big enough)",
+            "min-radius", "auto ring is never smaller than this",
+            "max-radius", "auto ring is never bigger than this (then extra rings)",
+            "min-distance", "nobody stands closer to the leader than this",
+            "ring-gap", "distance between rings in a big army",
+            "eat-gap-min-seconds", "shortest gap between soldiers eating",
+            "eat-gap-max-seconds", "longest gap between soldiers eating");
+
+    private static String ringKey(String k) {
+        k = k.toLowerCase(Locale.ROOT);
+        return switch (k) {
+            case "size", "distance" -> "radius";
+            case "mess", "messy", "scatter", "scattered", "loose", "looseness" -> "messiness";
+            case "gap", "space" -> "spacing";
+            case "closest", "min" -> "min-distance";
+            case "rings", "ringgap" -> "ring-gap";
+            default -> k;
+        };
+    }
+
+    /** army surround|follow set <setting> <value>: changes a ring setting, saves it, and re-forms the rings that are up right now. */
+    private void ringSet(CommandSender s, String[] a, String sec) {
+        if (a.length < 5) {
+            LifeCommand.err(s, "/npcx army " + sec + " set <setting> <value>   settings: " + String.join(", ", RING_KEYS) + "  (see them: /npcx army " + sec + " settings)");
+            return;
+        }
+        String k = ringKey(a[3]);
+        if (!RING_KEYS.contains(k)) { LifeCommand.err(s, "Unknown setting '" + a[3] + "'. Pick: " + String.join(", ", RING_KEYS)); return; }
+        String raw = a[4].trim().toLowerCase(Locale.ROOT);
+        double v;
+        if (raw.equals("auto") && k.equals("radius")) v = 0;
+        else {
+            boolean pct = raw.endsWith("%");
+            try { v = Double.parseDouble(pct ? raw.substring(0, raw.length() - 1) : raw); } catch (NumberFormatException ex) { LifeCommand.err(s, "Give a number" + (k.equals("radius") ? " or auto." : ".")); return; }
+            if (k.equals("messiness")) { if (pct || v > 1) v /= 100.0; v = Math.max(0, Math.min(1, v)); }
+            else if (k.equals("spacing")) v = Math.max(0.8, Math.min(16, v));
+            else if (k.startsWith("eat-gap")) v = Math.max(0, Math.min(600, v));
+            else v = Math.max(0, Math.min(64, v));
+        }
+        pl.getConfig().set(sec + "." + k, v);
+        pl.saveConfig();
+        int n = pl.surround().reshape(sec.equals("follow"));
+        LifeCommand.say(s, sec + " <white>" + k + "</white> = <white>" + (k.equals("radius") && v == 0 ? "auto" : Math.round(v * 100) / 100.0) + "</white> (saved)"
+                + (n > 0 ? " - " + n + " ring(s) re-formed now." : "."));
+    }
+
+    private void ringSettings(CommandSender s, String sec) {
+        LifeCommand.say(s, "<white>" + sec + "</white> settings  <gray>(change: /npcx army " + sec + " set <setting> <value>, defaults: /npcx army " + sec + " reset)</gray>");
+        for (String k : RING_KEYS) {
+            double v = pl.getConfig().getDouble(sec + "." + k);
+            LifeCommand.say(s, "  " + k + ": <white>" + (k.equals("radius") && v == 0 ? "auto" : Math.round(v * 100) / 100.0) + "</white>  <gray>" + RING_INFO.get(k) + "</gray>");
+        }
+    }
+
+    private void ringReset(CommandSender s, String sec) {
+        for (String k : RING_KEYS) pl.getConfig().set(sec + "." + k, null);
+        pl.saveConfig();
+        pl.reloadConfig();
+        int n = pl.surround().reshape(sec.equals("follow"));
+        LifeCommand.say(s, sec + " settings are back to the defaults" + (n > 0 ? " - " + n + " ring(s) re-formed." : "."));
     }
 
     private List<LifeTrait> pickSoldiers(CommandSender s, String[] a, Map<String, String> opt) {
@@ -443,6 +514,9 @@ final class ArmyCommand {
     private void follow(CommandSender s, String[] a) {
         if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(true); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop following." : "Nobody is following anyone."); return; }
         if (a.length >= 3 && a[2].equalsIgnoreCase("size")) { ringSize(s, a, "follow"); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("set")) { ringSet(s, a, "follow"); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("settings")) { ringSettings(s, "follow"); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("reset")) { ringReset(s, "follow"); return; }
         Map<String, String> opt = options(a, 2);
         Entity leader = null;
         String who = a.length >= 3 && !a[2].contains("=") && !a[2].equalsIgnoreCase("all") ? a[2] : "me";
@@ -676,9 +750,9 @@ final class ArmyCommand {
                 case "speech" -> out.addAll(List.of("stop", "density"));
                 case "spread" -> out.addAll(List.of("sparse", "normal", "dense"));
                 case "leader" -> out.addAll(List.of("set", "clear", "list"));
-                case "follow" -> { out.addAll(List.of("me", "stop", "size", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
+                case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
-                case "surround" -> { out.add("stop"); out.add("size"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
+                case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
                 case "names" -> out.addAll(List.of("reload", "refill", "fix"));
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
@@ -690,6 +764,9 @@ final class ArmyCommand {
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
+        else if (a.length == 4 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set")) out.addAll(RING_KEYS);
+        else if (a.length == 5 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set"))
+            out.addAll(ringKey(a[3]).equals("messiness") ? List.of("0", "0.1", "0.2", "0.4", "0.7", "1") : ringKey(a[3]).equals("radius") ? List.of("auto", "4", "6", "8", "12") : List.of("1.5", "2", "3"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("march")) {
             out.addAll(List.of("style=coordinated", "style=normal", "style=scattered", "loop", "all", "keephome", "spacing=", "speed=walk", "speed=jog",
                     "speed=sprint", "speed=sprintjump", "team="));
