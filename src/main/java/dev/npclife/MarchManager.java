@@ -33,6 +33,7 @@ import java.util.UUID;
 final class MarchManager {
     private static final class Slot {
         double fwd, right, pace = 1, jx, jz;
+        boolean jumpy;
         long retargetAt, holdUntil, jitterAt, checkAt;
         int stuck;
         Vector last;
@@ -224,6 +225,7 @@ final class MarchManager {
             Slot sl = new Slot();
             sl.fwd = off[i][0]; sl.right = off[i][1];
             sl.pace = 0.94 + rng.nextDouble() * 0.12;
+            sl.jumpy = rng.nextDouble() < 0.85;                                   // most sprint-jump when they have to catch up / sprint
             m.slots.put(order.get(i).getNPC().getId(), sl);
             order.get(i).brain().scriptBegin();
         }
@@ -261,6 +263,20 @@ final class MarchManager {
             }
         }
         return o;
+    }
+
+    /** Takes these soldiers out of any march (another job, e.g. a surround, takes over). */
+    void release(List<LifeTrait> ts) {
+        for (March m : marches) {
+            for (LifeTrait t : ts) {
+                if (!m.members.remove(t)) continue;
+                Brain b = t.brain();
+                if (t.getNPC().isSpawned() && b.navigator().isNavigating()) b.navigator().cancelNavigation();
+                b.setManualSprint(false);
+                b.scriptEnd();
+            }
+        }
+        marches.removeIf(m -> m.members.isEmpty());
     }
 
     int stopAll() {
@@ -348,9 +364,11 @@ final class MarchManager {
         if (m.paused) { if (nav.isNavigating()) nav.cancelNavigation(); return; }
         if (now < s.holdUntil) return;
         boolean sprint = m.sprint || d > 9;
+        b.setTravelJump(sprint && d > 6 && s.jumpy);
         if (d < 1.2) {
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
+            b.setTravelJump(false);
             s.stuck = 0;
             if (now >= s.retargetAt) {                                                      // ease the body round to the marching direction
                 s.retargetAt = now + 20;

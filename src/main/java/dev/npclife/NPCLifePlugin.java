@@ -28,6 +28,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private NameManager names;
     private MarchManager march;
     private SpeechManager speech;
+    private SurroundManager surround;
     private int leftCount;
     private SequenceRecorder recorder;
     private TraitInfo traitInfo;
@@ -41,6 +42,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     NameManager names() { return names; }
     MarchManager march() { return march; }
     SpeechManager speech() { return speech; }
+    SurroundManager surround() { return surround; }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
 
@@ -64,6 +66,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         march = new MarchManager(this);
         march.load();
         speech = new SpeechManager(this);
+        surround = new SurroundManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
         recorder = new SequenceRecorder(this);
@@ -88,6 +91,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         CombatLog.stopAll();
+        if (surround != null) surround.stopAll();
+        if (names != null) names.stop();
         if (march != null) march.stopAll();
         if (speech != null) speech.stop(null);
         if (recorder != null) recorder.stop();

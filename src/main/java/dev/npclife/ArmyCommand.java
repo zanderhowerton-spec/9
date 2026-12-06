@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 
 /** /npcx army ... : spawn 1-100 NPCs at once, give them a kit/team/skill, select them, respawn the dead. */
 final class ArmyCommand {
@@ -55,6 +56,9 @@ final class ArmyCommand {
                 case "speech" -> speech(s, a);
                 case "charge" -> charge(s, a);
                 case "spread" -> spread(s, a);
+                case "leader" -> leader(s, a);
+                case "surround" -> surround(s, a);
+                case "leavechance" -> leaveChance(s, a);
                 default -> help(s);
             }
         } catch (NumberFormatException ex) { LifeCommand.err(s, "Invalid number."); }
@@ -66,7 +70,10 @@ final class ArmyCommand {
                 "army select [army-or-team name] | army select near <radius> [name]   <gray>- no name = EVERY army NPC, however many batches you spawned</gray>",
                 "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
-                "army remove <team|all> | army list | army vulnerable on|off | army names [reload]",
+                "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill]   <gray>- names come from real Minecraft accounts</gray>",
+                "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
+                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] | army surround stop   <gray>- gather round the enemy leader, no attacking</gray>",
+                "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
                 "army march <route|here|x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint] [team=..] [all] [keephome]",
                 "army march stop|pause|resume|status",
@@ -155,7 +162,7 @@ final class ArmyCommand {
             double fo, ro;
             switch (type) {
                 case "circle" -> {
-                    double r = Math.max(5, n * spacing / (2 * Math.PI)), ang = 2 * Math.PI * i / n;
+                    double r = Math.max(5, n * spacing / (2 * Math.PI)) + (rng.nextDouble() - 0.5) * 1.6, ang = 2 * Math.PI * (i + (rng.nextDouble() - 0.5) * 0.5) / n;   // never a perfect circle
                     fo = Math.cos(ang) * r; ro = Math.sin(ang) * r;
                 }
                 case "line" -> { fo = 5; ro = (i - (n - 1) / 2.0) * spacing; }
@@ -229,6 +236,7 @@ final class ArmyCommand {
                 if (i >= total) {
                     cancel();
                     lc.setSelection(s, new LinkedHashSet<>(ids));
+                    pl.names().requestRefill();
                     LifeCommand.say(s, "Spawned <white>" + ids.size() + "</white> NPCs and selected them all. Next: <white>/npcx army kit apply <kit></white>");
                 }
             }
@@ -312,7 +320,98 @@ final class ArmyCommand {
 
     private void names(CommandSender s, String[] a) {
         if (a.length > 2 && a[2].equalsIgnoreCase("reload")) pl.names().load();
-        LifeCommand.say(s, "names.txt has <white>" + pl.names().size() + "</white> usable names (extra names are generated automatically).");
+        if (a.length > 2 && a[2].equalsIgnoreCase("refill")) pl.names().requestRefill();
+        LifeCommand.say(s, "Real-account names ready: <white>" + pl.names().verifiedCount() + "</white> (checked against Mojang; target "
+                + pl.getConfig().getInt("names-pool-target", 300) + ", filled in the background). names.txt candidates: " + pl.names().fileCount() + ".");
+        if (pl.names().lastError() != null) LifeCommand.say(s, "<red>Last lookup problem:</red> " + pl.names().lastError());
+        if (pl.names().verifiedCount() > 0) LifeCommand.say(s, "<gray>e.g. " + String.join(", ", pl.names().sample(6)));
+    }
+
+    // ------------------------------------------------------------------ leader / surround / leave chance
+    private boolean groupExists(String g) { return pl.teams().exists(g) || armyNames().contains(g.toLowerCase(Locale.ROOT)); }
+
+    private static String nameOf(UUID id) {
+        Entity e = Bukkit.getEntity(id);
+        if (e != null) return e.getName();
+        NPC n = CitizensAPI.getNPCRegistry().getByUniqueId(id);
+        if (n != null) return n.getName();
+        String p = Bukkit.getOfflinePlayer(id).getName();
+        return p == null ? id.toString().substring(0, 8) : p;
+    }
+
+    private static Entity entityOf(UUID id) {
+        Entity e = Bukkit.getEntity(id);
+        if (e != null) return e;
+        NPC n = CitizensAPI.getNPCRegistry().getByUniqueId(id);
+        return n != null && n.isSpawned() ? n.getEntity() : null;
+    }
+
+    private void leader(CommandSender s, String[] a) {
+        String sub = a.length > 2 ? a[2].toLowerCase(Locale.ROOT) : "list";
+        switch (sub) {
+            case "list" -> {
+                if (pl.teams().leaders().isEmpty()) { LifeCommand.say(s, "No leaders set. /npcx army leader set <team|army> <player|npcId|me>"); return; }
+                for (Map.Entry<String, UUID> en : pl.teams().leaders().entrySet())
+                    LifeCommand.say(s, "<white>" + en.getKey() + "</white> is led by <white>" + nameOf(en.getValue()) + "</white>");
+            }
+            case "clear" -> {
+                if (a.length < 4 || !pl.teams().clearLeader(a[3])) LifeCommand.err(s, "That team/army has no leader.");
+                else LifeCommand.say(s, "Leader cleared.");
+            }
+            case "set" -> {
+                if (a.length < 5) { LifeCommand.err(s, "/npcx army leader set <team|army> <player|npcId|me>"); return; }
+                String group = a[3].toLowerCase(Locale.ROOT);
+                if (!groupExists(group)) { LifeCommand.err(s, "No team or army called '" + a[3] + "'."); return; }
+                UUID id = null;
+                if (a[4].equalsIgnoreCase("me") && s instanceof Player p) id = p.getUniqueId();
+                else {
+                    Player p = Bukkit.getPlayerExact(a[4]);
+                    if (p != null) id = p.getUniqueId();
+                    else try {
+                        NPC n = CitizensAPI.getNPCRegistry().getById(Integer.parseInt(a[4]));
+                        if (n != null) id = n.getUniqueId();
+                    } catch (NumberFormatException ex) { /* not an id */ }
+                }
+                if (id == null) { LifeCommand.err(s, "No online player or NPC id '" + a[4] + "'."); return; }
+                UUID old = pl.teams().setLeader(group, id);
+                LifeCommand.say(s, "<white>" + nameOf(id) + "</white> now leads <white>" + group + "</white>"
+                        + (old != null && !old.equals(id) ? " (replacing " + nameOf(old) + " - there is only ever one leader)" : "") + ".");
+            }
+            default -> LifeCommand.err(s, "/npcx army leader set|clear|list");
+        }
+    }
+
+    private void surround(CommandSender s, String[] a) {
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all]  |  army surround stop"); return; }
+        if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stopAll(); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
+        Entity leader = Bukkit.getPlayerExact(a[2]);
+        if (leader == null) {
+            UUID id = pl.teams().leaderOf(a[2]);
+            if (id == null) { LifeCommand.err(s, "'" + a[2] + "' has no leader. Set one: /npcx army leader set " + a[2] + " <player|npcId>"); return; }
+            leader = entityOf(id);
+            if (leader == null) { LifeCommand.err(s, "The leader of " + a[2] + " (" + nameOf(id) + ") isn't in the world right now."); return; }
+        }
+        Map<String, String> opt = options(a, 3);
+        List<LifeTrait> soldiers;
+        if (opt.containsKey("team")) soldiers = armyMembers(opt.get("team"));
+        else if (opt.containsKey("army")) soldiers = armyMembers(opt.get("army"));
+        else if (Arrays.asList(a).contains("all")) soldiers = armyMembers(null);
+        else soldiers = lc.targets(s);
+        int n = pl.surround().start(s, leader, soldiers);
+        if (n == 0) LifeCommand.err(s, "Nobody to surround with (select your army, or add team=<name> / army=<name> / all).");
+        else LifeCommand.say(s, "<white>" + n + "</white> soldier(s) move in to surround <white>" + leader.getName() + "</white> - they won't attack. <gray>/npcx army surround stop</gray>");
+    }
+
+    private void leaveChance(CommandSender s, String[] a) {
+        if (a.length < 3) {
+            LifeCommand.say(s, "Leave chance: <white>" + pl.getConfig().getDouble("death-leave-chance", 100.0 / 3.0) + "%</white> (a killed NPC leaves the game 1 s after dying).");
+            return;
+        }
+        double v;
+        try { v = Math.max(0, Math.min(100, Double.parseDouble(a[2].replace("%", "")))); } catch (NumberFormatException ex) { LifeCommand.err(s, "Give a number 0-100."); return; }
+        pl.getConfig().set("death-leave-chance", v);
+        pl.saveConfig();
+        LifeCommand.say(s, "Leave chance set to <white>" + v + "%</white> (saved to config.yml).");
     }
 
     // ------------------------------------------------------------------ kits
@@ -474,13 +573,17 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "leavechance"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status")); }
                 case "route" -> out.addAll(List.of("create", "add", "undo", "list", "show", "delete"));
                 case "speech" -> out.addAll(List.of("stop", "density"));
                 case "spread" -> out.addAll(List.of("sparse", "normal", "dense"));
+                case "leader" -> out.addAll(List.of("set", "clear", "list"));
+                case "surround" -> { out.add("stop"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
+                case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
+                case "names" -> out.addAll(List.of("reload", "refill"));
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
                 case "kit" -> out.addAll(List.of("save", "apply", "list", "delete"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));

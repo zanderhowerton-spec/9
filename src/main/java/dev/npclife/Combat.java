@@ -162,6 +162,7 @@ final class Combat {
         if (!(ent instanceof Player pl)) return false;
         now = nowTick;
         me = pl;
+        if (suppressed) { if (target != null) dropTarget(); return false; }   // surrounding: never attacks anyone
         if (!t.combatOn()) { if (target != null) dropTarget(); return false; }
         if (prof == null || t.skill() != profSkill || !Objects.equals(t.style(), profStyle)) {
             profSkill = t.skill();
@@ -219,7 +220,7 @@ final class Combat {
             if (!shoreHold) { shoreHold = true; shoreSince = now; }
             if (now - shoreSince > 160) { shoreHold = false; shoreTired = true; }
         }
-        boolean losing = !prof.has(0.75) && (confidence < 0.28 || (frac < 0.4 && tFrac > frac + 0.25));
+        boolean losing = !prof.has(0.6) && (confidence < 0.22 || (frac < 0.35 && tFrac > frac + 0.3));
         State next;
         if (healingNow && util.healSafe(dist)) next = State.HEAL;
         else if (frac <= prof.healAt && util.hasHealing() && !healingNow && !(now < aggroUntil && frac > 0.3)) {
@@ -238,7 +239,7 @@ final class Combat {
         else next = State.ENGAGE;
         if (target == null) return;                          // gave up inside farDecision
         if (next == State.PURSUE) {
-            double runDist = cfg("pursuit-run-distance", 22);
+            double runDist = cfg("pursuit-run-distance", 30);
             if (!chaseDecided || (!chasePearl && !chasePearlUsed && chaseDecidedAt <= runDist && dist > runDist + 8)) decideChase(dist);
         } else if (dist < 6) { chaseDecided = false; chasePearlUsed = false; }
         if (next != state) {
@@ -538,6 +539,7 @@ final class Combat {
     }
 
     boolean logOn;
+    boolean suppressed;
 
     void log(String line) { if (logOn && me != null) CombatLog.write(brain.npc(), now, line); }
 
@@ -902,17 +904,17 @@ final class Combat {
         chaseDecided = true;
         chaseDecidedAt = dist;
         boolean hard = hardAggro();
-        double runDist = cfg("pursuit-run-distance", 22);
+        double runDist = cfg("pursuit-run-distance", 30);
         boolean hasPearl = prof.has(0.35) && Gear.count(me.getInventory(), Material.ENDER_PEARL) > 0;
         if (!hasPearl || (dist <= runDist && !hard)) chasePearl = false;
-        else chasePearl = rng.nextDouble() < clamp(0.3 + prof.pearlAff * 0.35 + (hard ? 0.25 : 0) + (dist > 40 ? 0.2 : 0), 0.1, 0.95);
+        else chasePearl = rng.nextDouble() < clamp(0.15 + prof.pearlAff * 0.25 + (hard ? 0.25 : 0) + (dist > 45 ? 0.2 : 0), 0.05, 0.85);   // conserves pearls: mostly runs
         log("CHASE dist=" + fmt(dist) + (hard ? " hard-aggro" : "") + " -> " + (chasePearl ? "pearl once" : "run (sprint-jump)"));
     }
 
     /** May it throw the one chase pearl right now? */
     boolean chasePearlReady(double dist) {
         if (state != State.PURSUE || !chaseDecided || !chasePearl || chasePearlUsed) return false;
-        return dist >= (hardAggro() ? 8 : cfg("pursuit-run-distance", 22));
+        return dist >= (hardAggro() ? 8 : cfg("pursuit-run-distance", 30));
     }
 
     /** Order: charge at this enemy (an army-wide /npcx army charge). Most NPCs sprint-jump on the way. */

@@ -228,6 +228,7 @@ final class SpeechManager {
             f.arrived = true;
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
+            b.setTravelJump(false);
             if (s.cheer) beginCheer(s, f, now);
             return;
         }
@@ -238,6 +239,7 @@ final class SpeechManager {
             nav.getLocalParameters().range((float) Math.max(30.0, d * 1.5));
             nav.setTarget(f.slot);
             b.setManualSprint(d > 12);
+            b.setTravelJump(d > 12);
         }
     }
 }

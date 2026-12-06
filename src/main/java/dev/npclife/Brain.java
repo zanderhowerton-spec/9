@@ -86,6 +86,8 @@ final class Brain {
     boolean near = true;
     boolean scripted;                                        // marching / giving a speech: autonomous wandering is paused
     private final Combat combat;
+    private final SprintJumper jumper = new SprintJumper();
+    private boolean travelJump;
     private long now, nextThink, nextJump, nextSpam, nextBoundary, outsideSince = -1, lastPosTick;
     private double forcedSec = -1;
     private boolean manualSneak, manualSprint, manualHop, autoSneak, lookOn, appliedSneak, appliedSprint;
@@ -133,7 +135,9 @@ final class Brain {
     void combatEnd() { nextThink = now + 20; }
     void feed(double v) { if (satiety < 0) satiety = 12; satiety = Math.min(20, satiety + v); }
     void scriptBegin() { scripted = true; combatBegin(); }
-    void scriptEnd() { scripted = false; nextThink = now + 20; }
+    void scriptEnd() { scripted = false; travelJump = false; nextThink = now + 20; }
+    /** While travelling to a destination: sprint-jump (checked before every jump). */
+    void setTravelJump(boolean on) { travelJump = on; }
 
     // ---------------------------------------------------------------- helpers
     private Personality p() { return t.personality(); }
@@ -179,6 +183,7 @@ final class Brain {
         if (now >= nextHomeCheck) { nextHomeCheck = now + 20 + rng.nextInt(10); homing(e); }
         foodTick(e);
         if (combat.tick(now, e)) return;                      // fighting (or a combat emergency): combat owns this NPC
+        if (travelJump && e instanceof Player tp) jumper.tick(this, tp, now);
         boolean busy = !slots.isEmpty() || lookOn || manualHop || sprintJump || seq != null || useCont || useUntil > 0;
         if (!t.isEnabled() && !busy) return;
 

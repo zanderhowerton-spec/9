@@ -27,13 +27,14 @@ final class TeamManager {
     private final NPCLifePlugin plugin;
     private final Map<String, Set<UUID>> players = new TreeMap<>();
     private final Set<String> hostile = new HashSet<>();
+    private final Map<String, UUID> leaders = new TreeMap<>();   // team or army name -> the ONE leader (player or NPC)
 
     TeamManager(NPCLifePlugin plugin) { this.plugin = plugin; }
 
     private File file() { return new File(plugin.getDataFolder(), "teams.yml"); }
 
     void load() {
-        players.clear(); hostile.clear();
+        players.clear(); hostile.clear(); leaders.clear();
         if (!file().exists()) return;
         YamlConfiguration y = YamlConfiguration.loadConfiguration(file());
         ConfigurationSection t = y.getConfigurationSection("teams");
@@ -43,6 +44,8 @@ final class TeamManager {
             players.put(name.toLowerCase(Locale.ROOT), set);
         }
         hostile.addAll(y.getStringList("hostile"));
+        ConfigurationSection l = y.getConfigurationSection("leaders");
+        if (l != null) for (String k : l.getKeys(false)) { try { leaders.put(k.toLowerCase(Locale.ROOT), UUID.fromString(l.getString(k))); } catch (Exception ex) { /* skip */ } }
     }
 
     private void save() {
@@ -53,9 +56,16 @@ final class TeamManager {
             y.set("teams." + en.getKey() + ".players", ids);
         }
         y.set("hostile", new ArrayList<>(hostile));
+        for (Map.Entry<String, UUID> en : leaders.entrySet()) y.set("leaders." + en.getKey(), en.getValue().toString());
         try { plugin.getDataFolder().mkdirs(); y.save(file()); }
         catch (IOException ex) { plugin.getLogger().warning("Could not save teams: " + ex); }
     }
+
+    /** Sets THE leader of a team/army (replaces any previous one). Returns the previous leader, or null. */
+    UUID setLeader(String group, UUID id) { UUID old = leaders.put(group.toLowerCase(Locale.ROOT), id); save(); return old; }
+    boolean clearLeader(String group) { boolean r = leaders.remove(group.toLowerCase(Locale.ROOT)) != null; if (r) save(); return r; }
+    UUID leaderOf(String group) { return group == null ? null : leaders.get(group.toLowerCase(Locale.ROOT)); }
+    Map<String, UUID> leaders() { return leaders; }
 
     private static String key(String a, String b) { return a.compareTo(b) < 0 ? a + "|" + b : b + "|" + a; }
 

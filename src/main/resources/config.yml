@@ -47,7 +47,7 @@ combat:
   clutch-chance: 0.8         # chance to attempt a water-bucket clutch on a dangerous fall (skill adjusts it)
   heal-safe-distance: 6.5    # NPCs back off to at least this far from an enemy before they eat/drink
   bow-min-distance: 9        # use a bow only beyond this distance
-  pursuit-run-distance: 22   # chasing someone closer than this: run (sprint-jump), no pearl - unless hard-aggroing. Further: each NPC decides, max ONE pearl per chase
+  pursuit-run-distance: 30   # chasing someone closer than this: run (sprint-jump), no pearl - unless hard-aggroing. Further: each NPC decides (they conserve pearls), max ONE per chase
   pearl-damage: 5            # damage taken when a pearl lands
   move-mode: hybrid          # hybrid | velocity | navigator   (navigator = fallback if direct movement doesn't work on your build)
   shield-speed: 0.45         # movement speed multiplier while a shield is up (they can ONLY move while shielding)
@@ -63,3 +63,7 @@ combat:
 
 # ---- marching ----
 march-teleport-stragglers: true   # an NPC stuck for ~5 s and far from its slot is teleported to it
+
+# ---- soldier names ----
+verify-names-online: true   # check names against Mojang so soldiers get names (and skins) of REAL Minecraft accounts
+names-pool-target: 300      # how many verified real-account names to keep ready (cached in verified-names.txt)
