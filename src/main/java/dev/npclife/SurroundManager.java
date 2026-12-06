@@ -235,7 +235,7 @@ final class SurroundManager {
             b.setManualSprint(false);
             b.setTravelJump(false);
             if (now >= r.retargetAt.getOrDefault(t.getNPC().getId(), 0L)) {
-                r.retargetAt.put(t.getNPC().getId(), now + 40 + rng.nextInt(60));
+                r.retargetAt.put(t.getNPC().getId(), now + 200 + rng.nextInt(200));   // keeps watching - doesn't keep re-aiming its head
                 if (r.leader.getWorld() == here.getWorld() && r.leader.getLocation().distance(here) < 40) b.manualLookEntity(r.leader);
                 else b.stopLook();
             }

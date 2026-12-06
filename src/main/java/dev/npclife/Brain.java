@@ -279,9 +279,9 @@ final class Brain {
     /** Tiny head movements while standing still, so idle NPCs are never frozen. */
     private void fidgetTick(Entity e) {
         if (!t.isEnabled() || seq != null || lookOn || slots.get(Channel.HEAD) != null || nav().isNavigating() || now < nextFidget) return;
-        nextFidget = now + 40 + rng.nextInt(120);
+        nextFidget = now + 120 + rng.nextInt(240);                              // now and then, and only a small turn
         Location l = e.getLocation();
-        lookAngles(e, l.getYaw() + (rng.nextFloat() - 0.5f) * 14f, (rng.nextFloat() - 0.4f) * 8f);
+        lookAngles(e, l.getYaw() + (rng.nextFloat() - 0.5f) * 10f, (rng.nextFloat() - 0.4f) * 6f);
     }
 
     private Entity pickTarget(Ctx c, Entity e) {
@@ -481,11 +481,11 @@ final class Brain {
                     if (!sees(e, a.ent)) { if (++a.phase > 3) { finish(a, false); return; } } else a.phase = 0;
                 }
                 if (now >= nextGlance) {                                             // humans break eye contact now and then
-                    nextGlance = now + 50 + rng.nextInt(70);
-                    if (rng.nextDouble() < 0.4 && now >= glanceUntil) {
-                        glanceUntil = now + 6 + rng.nextInt(10);
-                        glanceDy = (rng.nextBoolean() ? 1 : -1) * (12 + rng.nextInt(25));
-                        glanceDp = -5 + rng.nextInt(18);
+                    nextGlance = now + 120 + rng.nextInt(160);
+                    if (rng.nextDouble() < 0.2 && now >= glanceUntil) {
+                        glanceUntil = now + 14 + rng.nextInt(16);                    // a slower, longer look away - not a flick
+                        glanceDy = (rng.nextBoolean() ? 1 : -1) * (10 + rng.nextInt(18));
+                        glanceDp = -4 + rng.nextInt(12);
                     }
                 }
             }
@@ -692,7 +692,7 @@ final class Brain {
             curYaw = l.getYaw(); curPitch = l.getPitch(); velYaw = 0; velPitch = 0;
         }
         lookStartAt = now + (lookOn ? 1 + rng.nextInt(3) : 3 + rng.nextInt(7));   // reaction delay (~0.15-0.5 s)
-        lookScale = 0.7f + rng.nextFloat() * 0.6f;                               // every glance has its own speed
+        lookScale = 0.75f + rng.nextFloat() * 0.35f;                              // every glance has its own speed
         lookOn = true;
     }
 
@@ -721,15 +721,17 @@ final class Brain {
         if (now < lookStartAt) return;
         if (now < glanceUntil) { ty += glanceDy; tp += glanceDp; }                // brief glance away from the target
         else if (lookMode != LookMode.ANGLES) {                                    // never perfectly locked on
-            ty += (float) (Math.sin(now * 0.13) * 0.7 + Math.sin(now * 0.37 + 1.3) * 0.35);
-            tp += (float) (Math.sin(now * 0.11 + 0.7) * 0.5);
+            ty += (float) (Math.sin(now * 0.06) * 0.6);                            // slow drift, no jitter
+            tp += (float) (Math.sin(now * 0.05 + 0.7) * 0.4);
         }
         float dy = HeadUtil.wrap(ty - curYaw), dp = tp - curPitch;
-        float max = (float) p().lookSpeed * lookScale;
-        float desY = Math.max(-max, Math.min(max, dy * 0.22f));
-        float desP = Math.max(-max * 0.6f, Math.min(max * 0.6f, dp * 0.22f));
-        velYaw += (desY - velYaw) * 0.4f;                    // ease-in / ease-out: no instant snapping
-        velPitch += (desP - velPitch) * 0.4f;
+        if (lookMode == LookMode.ENTITY && Math.abs(dy) < 2.5f && Math.abs(velYaw) < 0.3f) dy = 0;   // following someone: small moves don't need a head turn
+        if (lookMode == LookMode.ENTITY && Math.abs(dp) < 2.0f && Math.abs(velPitch) < 0.3f) dp = 0;
+        float max = (float) (Math.min(p().lookSpeed, 14) * lookScale * NPCLifePlugin.get().getConfig().getDouble("head-turn-speed", 0.7));
+        float desY = Math.max(-max, Math.min(max, dy * 0.16f));
+        float desP = Math.max(-max * 0.6f, Math.min(max * 0.6f, dp * 0.16f));
+        velYaw += (desY - velYaw) * 0.3f;                    // ease-in / ease-out: no instant snapping
+        velPitch += (desP - velPitch) * 0.3f;
         curYaw = HeadUtil.wrap(curYaw + velYaw);
         curPitch = (float) Personality.clamp(curPitch + velPitch, -85, 85);
         HeadUtil.apply(e, curYaw, curPitch, nav().isNavigating());

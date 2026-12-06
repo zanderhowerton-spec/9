@@ -72,15 +72,15 @@ final class ArmyCommand {
                 "army select [army-or-team name] | army select near <radius> [name]   <gray>- no name = EVERY army NPC, however many batches you spawned</gray>",
                 "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
-                "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill]   <gray>- names come from real Minecraft accounts</gray>",
+                "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill|fix]   <gray>- names + skins of real accounts with real (non-default) skins; fix renames soldiers that have a default skin</gray>",
                 "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
                 "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto]   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
                 "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto]   <gray>- the army rings round its leader and comes along, no attacking</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
-                "army march <route|here|x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
-                "army march stop|pause|resume|status",
+                "army march <route|here|x y z> [loop] [style=coordinated|normal|scattered] [formation=<name>|random] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
+                "army march stop|pause|resume|status|formations   <gray>- formations: column, file, double, line, wide, staggered, wedge, vee, echelon, box, diamond, square, ring, blob, scatter</gray>",
                 "army spread <sparse|normal|dense|blocks> [radius=40] [team=..]   <gray>- spread the army out around you (valid, open spots only)</gray>",
                 "army charge <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>]   <gray>- charge an enemy team or army; most sprint-jump on the way</gray>",
                 "army speech [seconds] [radius=40] [intensity=low|normal|high] [spread=sparse|normal|dense|blocks] [team=..]  |  army speech density <sparse|normal|dense|blocks>   <gray>- the army faces you and cheers (army speech stop)</gray>",
@@ -211,6 +211,10 @@ final class ArmyCommand {
         final String armyLabel = opt.getOrDefault("army", team).toLowerCase(Locale.ROOT);    // name several batches the same to select them as ONE army
         if (!pl.teams().exists(team)) { pl.teams().create(team); LifeCommand.say(s, "Created team <white>" + team + "</white>."); }
         final List<NameManager.Pick> names = pl.names().take(count, usedNames());
+        long fillers = names.stream().filter(n -> !n.real()).count();
+        if (fillers > 0) LifeCommand.say(s, "<yellow>Only " + (count - fillers) + " checked real-account names with real skins are ready yet (" + pl.names().pendingCount()
+                + " being checked). " + fillers + " get a placeholder name" + (names.stream().anyMatch(NameManager.Pick::hasSkin) ? " wearing a real player's skin" : "")
+                + " and are renamed automatically once more are found.</yellow>");
         final List<Location> spots = formation(p, count, opt.getOrDefault("formation", "grid").toLowerCase(Locale.ROOT), spacing);
         final List<Integer> ids = new ArrayList<>();
         final int total = count;
@@ -231,9 +235,7 @@ final class ArmyCommand {
                     t.setKit(pl.kits().pick(kitSpec));
                     npc.setProtected(!vulnerable);
                     MetaUtil.set(npc, "RESPAWN_DELAY", -1);          // dead NPCs stay dead until /npcx army respawn
-                    if (skins && pk.real()) {
-                        try { npc.getOrAddTrait(SkinTrait.class).setSkinName(pk.name()); } catch (Throwable ex) { /* skin lookup is optional */ }
-                    }
+                    if (skins && (pk.real() || pk.hasSkin())) NameManager.applySkin(npc, pk);   // a checked, real (non-default) skin
                     npc.spawn(spots.get(i));
                     ids.add(npc.getId());
                 }
@@ -325,8 +327,14 @@ final class ArmyCommand {
     private void names(CommandSender s, String[] a) {
         if (a.length > 2 && a[2].equalsIgnoreCase("reload")) pl.names().load();
         if (a.length > 2 && a[2].equalsIgnoreCase("refill")) pl.names().requestRefill();
-        LifeCommand.say(s, "Real-account names ready: <white>" + pl.names().verifiedCount() + "</white> (checked against Mojang; target "
-                + pl.getConfig().getInt("names-pool-target", 300) + ", filled in the background). names.txt candidates: " + pl.names().fileCount() + ".");
+        if (a.length > 2 && a[2].equalsIgnoreCase("fix")) {
+            int n = pl.names().fixSoldiers(1000, true);
+            LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) with a default skin / fake name got a real player's name and skin."
+                    : "Every soldier already has a checked name (or none are ready to hand out yet - names still being checked: " + pl.names().pendingCount() + ").");
+        }
+        LifeCommand.say(s, "Real-account names WITH real skins ready: <white>" + pl.names().verifiedCount() + "</white> (target "
+                + pl.getConfig().getInt("names-pool-target", 300) + ", filled in the background). Being checked: " + pl.names().pendingCount()
+                + ". Skipped for a default skin: " + pl.names().defaultSkipped() + ". names.txt candidates: " + pl.names().fileCount() + ".");
         if (pl.names().lastError() != null) LifeCommand.say(s, "<red>Last lookup problem:</red> " + pl.names().lastError());
         if (pl.names().verifiedCount() > 0) LifeCommand.say(s, "<gray>e.g. " + String.join(", ", pl.names().sample(6)));
     }
@@ -663,7 +671,7 @@ final class ArmyCommand {
         if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
-                case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status")); }
+                case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
                 case "route" -> out.addAll(List.of("create", "add", "undo", "list", "show", "delete"));
                 case "speech" -> out.addAll(List.of("stop", "density"));
                 case "spread" -> out.addAll(List.of("sparse", "normal", "dense"));
@@ -672,7 +680,7 @@ final class ArmyCommand {
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
                 case "surround" -> { out.add("stop"); out.add("size"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
-                case "names" -> out.addAll(List.of("reload", "refill"));
+                case "names" -> out.addAll(List.of("reload", "refill", "fix"));
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
                 case "kit" -> out.addAll(List.of("save", "apply", "list", "delete"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));
@@ -682,6 +690,12 @@ final class ArmyCommand {
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("march")) {
+            out.addAll(List.of("style=coordinated", "style=normal", "style=scattered", "loop", "all", "keephome", "spacing=", "speed=walk", "speed=jog",
+                    "speed=sprint", "speed=sprintjump", "team="));
+            for (String f : MarchManager.FORMATIONS) out.add("formation=" + f);
+            out.add("formation=random");
+        }
         else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("kit=", "mix=", "style=", "formation=", "spacing=", "skin="));
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));

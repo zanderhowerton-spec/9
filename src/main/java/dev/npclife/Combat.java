@@ -154,7 +154,10 @@ final class Combat {
     boolean engaged() { return target != null; }
     boolean grounded() { return brain.grounded(); }
     void hop() { brain.hop(); }
-    void forceAim(float y, float p, int ticks) { ovYaw = y; ovPitch = p; aimOvUntil = now + ticks; }
+    void forceAim(float y, float p, int ticks) { ovYaw = y; ovPitch = p; aimOvUntil = now + ticks; ovSoft = false; }
+    private boolean ovSoft;
+    private long faceAwaySince = -1;
+    private float awayPitch;
 
     // ------------------------------------------------------------------ main tick (called by Brain every tick)
     /** Returns true while this NPC is fighting (or doing a combat emergency action) and Brain should stand aside. */
@@ -417,16 +420,20 @@ final class Combat {
             Vector d = at.subtract(me.getEyeLocation().toVector());
             ty = (float) Math.toDegrees(Math.atan2(-d.getX(), d.getZ()));
             tp = (float) Math.toDegrees(-Math.atan2(d.getY(), Math.hypot(d.getX(), d.getZ())));
-            noiseYaw = clamp(noiseYaw + (rng.nextDouble() - 0.5) * 0.5, -prof.aimNoise, prof.aimNoise);
-            noisePitch = clamp(noisePitch + (rng.nextDouble() - 0.5) * 0.4, -prof.aimNoise * 0.6, prof.aimNoise * 0.6);
+            noiseYaw = clamp(noiseYaw + (rng.nextDouble() - 0.5) * 0.2, -prof.aimNoise, prof.aimNoise);
+            noisePitch = clamp(noisePitch + (rng.nextDouble() - 0.5) * 0.15, -prof.aimNoise * 0.6, prof.aimNoise * 0.6);
             ty += (float) noiseYaw;
             tp += (float) noisePitch;
         }
-        float dy = wrap(ty - yaw), dp = tp - pitch, max = (float) prof.aimSpeed * (now < aimOvUntil ? 1.8f : 1f);   // turns faster when it must look where it is throwing
-        float desY = Math.max(-max, Math.min(max, dy * 0.35f));
-        float desP = Math.max(-max * 0.7f, Math.min(max * 0.7f, dp * 0.35f));
-        vyaw += (desY - vyaw) * 0.45f;            // eased: no sudden head flicks, no instant 180s
-        vpitch += (desP - vpitch) * 0.45f;
+        double hs = NPCLifePlugin.get().getConfig().getDouble("head-turn-speed", 0.7);           // < 1 = calmer heads, fewer flicks
+        float max = (float) (Math.min(prof.aimSpeed, cfg("max-head-turn", 30)) * hs * (now < aimOvUntil && !ovSoft ? 1.3f : 1f));   // a bit faster when it must look where it throws
+        float dy = wrap(ty - yaw), dp = tp - pitch;
+        if (Math.abs(dy) < 1.2f) dy = 0;                                         // tiny corrections aren't worth a twitch
+        if (Math.abs(dp) < 1.0f) dp = 0;
+        float desY = Math.max(-max, Math.min(max, dy * 0.3f));
+        float desP = Math.max(-max * 0.7f, Math.min(max * 0.7f, dp * 0.3f));
+        vyaw += (desY - vyaw) * 0.35f;            // eased: no sudden head flicks, no instant 180s
+        vpitch += (desP - vpitch) * 0.35f;
         yaw = wrap(yaw + vyaw);
         pitch = (float) clamp(pitch + vpitch, -85, 85);
         HeadUtil.apply(me, yaw, pitch, brain.navigator().isNavigating());
@@ -1021,9 +1028,12 @@ final class Combat {
         }
         if (shieldUp) side *= 0.5;
         if (now < wtapUntil) sprint = false;
-        if (faceAway) {                                                         // moving away: always face where it is going (no staring back)
-            Vector away = dir.clone().multiply(-1).add(right.clone().multiply(side * 0.4));
-            forceAim((float) Math.toDegrees(Math.atan2(-away.getX(), away.getZ())), 4f + rng.nextFloat() * 6f, 3);
+        if (faceAway && faceAwaySince < 0) { faceAwaySince = now; awayPitch = 4f + rng.nextFloat() * 6f; }
+        if (!faceAway) faceAwaySince = -1;
+        if (faceAway && now - faceAwaySince >= 6) {                             // moving away for real (not a 1-tick flicker): face where it is going
+            Vector away = dir.clone().multiply(-1).add(right.clone().multiply(side * 0.25));
+            forceAim((float) Math.toDegrees(Math.atan2(-away.getX(), away.getZ())), awayPitch, 3);
+            ovSoft = true;                                                      // turning round is a normal-speed turn, not a throw flick
         }
 
         Vector wish = forwardDir.clone().multiply(fwd).add(right.clone().multiply(side));

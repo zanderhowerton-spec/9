@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 final class MarchManager {
     private static final class Slot {
-        double fwd, right, pace = 1, jx, jz;
+        double fwd, right, pace = 1, jx, jz, loose = 1.2;
         boolean jumpy;
         long retargetAt, holdUntil, jitterAt, checkAt;
         int stuck;
@@ -49,6 +49,7 @@ final class MarchManager {
         final Map<Integer, Slot> slots = new HashMap<>();
         int idx;
         boolean sprintJump, arriving;
+        String style = "normal";                                          // coordinated | normal | scattered
         Vector center;
         double heading;
         boolean paused;
@@ -148,13 +149,18 @@ final class MarchManager {
     // ------------------------------------------------------------------ /npcx army march
     void marchCommand(CommandSender s, String[] a, ArmyCommand army, LifeCommand lc) {
         if (a.length < 3) {
-            LifeCommand.err(s, "/npcx army march <route | here | x y z> [loop] [formation=column|line|wedge|blob|box] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]   |   march stop|pause|resume|status");
+            LifeCommand.err(s, "/npcx army march <route | here | x y z> [loop] [style=coordinated|normal|scattered] [formation=" + String.join("|", FORMATIONS) + "|random] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]   |   march stop|pause|resume|status|formations");
             return;
         }
         String first = a[2].toLowerCase(Locale.ROOT);
         switch (first) {
             case "stop" -> { int n = stopAll(); LifeCommand.say(s, "Stopped " + n + " march(es). The army stands where it is."); return; }
             case "pause" -> { marches.forEach(m -> m.paused = true); LifeCommand.say(s, "Paused."); return; }
+            case "formations", "styles" -> {
+                LifeCommand.say(s, "Formations: <white>" + String.join(", ", FORMATIONS) + ", random</white>");
+                LifeCommand.say(s, "Styles: <white>coordinated</white> (tight, in step, waits for everyone) | <white>normal</white> | <white>scattered</white> (everyone just gets there their own way, loosely)");
+                return;
+            }
             case "resume" -> { marches.forEach(m -> m.paused = false); LifeCommand.say(s, "Marching on."); return; }
             case "status" -> {
                 if (marches.isEmpty()) { LifeCommand.say(s, "No marches running."); return; }
@@ -205,11 +211,21 @@ final class MarchManager {
         boolean sprint = speedOpt.equals("sprint") || speedOpt.equals("run") || sprintJump;
         double spacing = 2;
         try { spacing = Math.max(1, Double.parseDouble(opt.getOrDefault("spacing", "2"))); } catch (NumberFormatException ex) { /* default */ }
-        start(s, members, pts, loop, keepHome, sprint, speed, opt.getOrDefault("formation", "column"), spacing, sprintJump);
+        String style = opt.getOrDefault("style", plugin.getConfig().getString("march-default-style", "normal")).toLowerCase(Locale.ROOT);
+        style = switch (style) {
+            case "coordinated", "tight", "strict", "c" -> "coordinated";
+            case "scattered", "scatter", "random", "loose", "s" -> "scattered";
+            default -> "normal";
+        };
+        String formation = opt.getOrDefault("formation", opt.containsKey("style") && style.equals("scattered") ? "scatter"
+                : plugin.getConfig().getString("march-default-formation", "column")).toLowerCase(Locale.ROOT);
+        if (formation.equals("random")) formation = FORMATIONS.get(rng.nextInt(FORMATIONS.size()));
+        if (!FORMATIONS.contains(formation)) { LifeCommand.err(s, "Unknown formation '" + formation + "'. Pick: " + String.join(", ", FORMATIONS) + ", random"); return; }
+        start(s, members, pts, loop, keepHome, sprint, speed, formation, spacing, sprintJump, style);
     }
 
     private void start(CommandSender s, List<LifeTrait> members, List<Location> pts, boolean loop, boolean keepHome, boolean sprint,
-                       double speed, String formation, double spacing, boolean sprintJump) {
+                       double speed, String formation, double spacing, boolean sprintJump, String style) {
         World w = members.get(0).getNPC().getEntity().getWorld();
         if (pts.get(0).getWorld() != w) { LifeCommand.err(s, "The NPCs and the route are in different worlds."); return; }
         plugin.surround().release(members);                                         // one job per NPC: leave any ring / retreat
@@ -218,6 +234,8 @@ final class MarchManager {
         marches.removeIf(m -> m.members.isEmpty());
         March m = new March(w, members, pts, loop, keepHome, sprint, speed, s instanceof Player p ? p.getUniqueId() : null);
         m.sprintJump = sprintJump;
+        m.style = style;
+        boolean coord = style.equals("coordinated"), scat = style.equals("scattered");
         double cx = 0, cz = 0, cy = 0;
         for (LifeTrait t : members) { Location l = t.getNPC().getEntity().getLocation(); cx += l.getX(); cz += l.getZ(); cy += l.getY(); }
         m.center = new Vector(cx / members.size(), cy / members.size(), cz / members.size());
@@ -229,16 +247,21 @@ final class MarchManager {
         for (int i = 0; i < order.size(); i++) {
             Slot sl = new Slot();
             sl.fwd = off[i][0]; sl.right = off[i][1];
-            sl.pace = 0.94 + rng.nextDouble() * 0.12;
-            sl.jumpy = rng.nextDouble() < 0.85;                                   // most sprint-jump when they have to catch up / sprint
+            sl.pace = coord ? 0.985 + rng.nextDouble() * 0.03 : scat ? 0.84 + rng.nextDouble() * 0.32 : 0.94 + rng.nextDouble() * 0.12;
+            sl.loose = coord ? 0.3 : scat ? 3.0 + rng.nextDouble() * 2.0 : 1.2;    // how far each one drifts from its spot
+            if (scat) { sl.fwd += (rng.nextDouble() - 0.5) * spacing * 2; sl.right += (rng.nextDouble() - 0.5) * spacing * 2; }
+            sl.jumpy = rng.nextDouble() < (scat ? 0.6 : 0.85);                    // most sprint-jump when they have to catch up / sprint
             m.slots.put(order.get(i).getNPC().getId(), sl);
             order.get(i).brain().scriptBegin();
         }
         marches.add(m);
         if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 5L, 5L);
-        LifeCommand.say(s, "<white>" + members.size() + "</white> NPC(s) marching in <white>" + formation + "</white> formation over " + pts.size() + " waypoint(s)"
+        LifeCommand.say(s, "<white>" + members.size() + "</white> NPC(s) marching (<white>" + style + "</white>) in <white>" + formation + "</white> formation over " + pts.size() + " waypoint(s)"
                 + (loop ? " (looping)" : "") + ". <gray>/npcx army march stop</gray> to halt.");
     }
+
+    static final List<String> FORMATIONS = List.of("column", "file", "double", "line", "wide", "staggered", "wedge", "vee", "echelon", "box",
+            "diamond", "square", "ring", "blob", "scatter");
 
     private double[][] offsets(int n, String f, double sp) {
         double[][] o = new double[n][2];
@@ -260,6 +283,47 @@ final class MarchManager {
                 case "box" -> {
                     int side = (int) Math.ceil(Math.sqrt(n));
                     o[i][0] = -(i / side) * sp; o[i][1] = ((i % side) - (side - 1) / 2.0) * sp;
+                }
+                case "file" -> { o[i][0] = -i * sp; o[i][1] = 0; }                     // single file
+                case "double" -> { o[i][0] = -(i / 2) * sp; o[i][1] = ((i % 2) - 0.5) * sp; }
+                case "wide" -> {                                                     // a broad front, 8 wide
+                    int cols = Math.min(8, n);
+                    o[i][0] = -(i / cols) * sp; o[i][1] = ((i % cols) - (cols - 1) / 2.0) * sp;
+                }
+                case "staggered" -> {                                                // two lines, the back one offset half a step
+                    int cols = Math.max(2, (int) Math.ceil(n / 4.0));
+                    int row = i / cols;
+                    o[i][0] = -row * sp * 0.9; o[i][1] = ((i % cols) - (cols - 1) / 2.0 + (row % 2 == 1 ? 0.5 : 0)) * sp;
+                }
+                case "vee" -> {                                                      // a V: the point at the back, arms forward
+                    int arm = (i + 1) / 2;
+                    o[i][0] = arm * sp * 0.8 - (n / 2.0) * sp * 0.8; o[i][1] = (i == 0 ? 0 : (i % 2 == 1 ? 1 : -1) * arm * sp * 0.8);
+                }
+                case "echelon" -> { o[i][0] = -i * sp * 0.75; o[i][1] = i * sp * 0.75; }   // a diagonal line
+                case "diamond" -> {
+                    int side = (int) Math.ceil(Math.sqrt(n));
+                    double a = ((i / side) - (side - 1) / 2.0) * sp, b = ((i % side) - (side - 1) / 2.0) * sp;
+                    o[i][0] = (a + b) * 0.7071; o[i][1] = (a - b) * 0.7071;
+                }
+                case "ring" -> {                                                     // a hollow circle
+                    double R = Math.max(2.5, n * sp / (2 * Math.PI));
+                    double ang = 2 * Math.PI * i / n;
+                    o[i][0] = Math.cos(ang) * R; o[i][1] = Math.sin(ang) * R;
+                }
+                case "square" -> {                                                   // a hollow square
+                    int per = Math.max(1, (int) Math.ceil(n / 4.0));
+                    double half = per * sp / 2.0, t = ((i % per) + 0.5) / per * 2 * half - half;
+                    switch ((i / per) % 4) {
+                        case 0 -> { o[i][0] = half; o[i][1] = t; }
+                        case 1 -> { o[i][0] = t; o[i][1] = half; }
+                        case 2 -> { o[i][0] = -half; o[i][1] = -t; }
+                        default -> { o[i][0] = -t; o[i][1] = -half; }
+                    }
+                }
+                case "scatter" -> {                                                  // no real formation: a loose crowd
+                    double R = Math.sqrt(n) * sp * 1.3;
+                    double ang = rng.nextDouble() * 2 * Math.PI, rr = R * Math.sqrt(rng.nextDouble());
+                    o[i][0] = Math.cos(ang) * rr; o[i][1] = Math.sin(ang) * rr;
                 }
                 default -> {
                     int cols = n >= 30 ? 4 : 3;
@@ -320,7 +384,8 @@ final class MarchManager {
                 if (t.brain().combat().engaged()) continue;
                 Vector sp = slotVec(m, m.slots.get(t.getNPC().getId()));
                 Location here = t.getNPC().getEntity().getLocation();
-                if (Math.hypot(here.getX() - sp.getX(), here.getZ() - sp.getZ()) > 2.0) { all = false; break; }
+                double ok = m.style.equals("scattered") ? 4.0 : m.style.equals("coordinated") ? 1.6 : 2.0;
+                if (Math.hypot(here.getX() - sp.getX(), here.getZ() - sp.getZ()) > ok) { all = false; break; }
             }
             return !all && now - m.arrivedAt <= 20 * 120;                                   // (gives up after 2 minutes; stuck ones get teleported before that)
         }
@@ -337,18 +402,24 @@ final class MarchManager {
         lag /= m.members.size();
         if (!m.paused && now >= m.waitUntil) {
             if (dist < 2.5) {
-                if (lag < 6 || now - m.arrivedAt > 20 * 20) {                              // waits for stragglers (at most 20 s)
+                double waitLag = m.style.equals("coordinated") ? 3.5 : m.style.equals("scattered") ? 12 : 6;
+                long waitMax = m.style.equals("coordinated") ? 20 * 30 : m.style.equals("scattered") ? 20 * 6 : 20 * 20;
+                if (lag < waitLag || now - m.arrivedAt > waitMax) {                       // waits for stragglers
                     m.idx++;
                     m.arrivedAt = now;
                     if (m.idx >= m.pts.size()) {
                         if (m.loop) m.idx = 0;
                         else { m.idx = m.pts.size() - 1; m.arriving = true; m.center = new Vector(wp.getX(), m.center.getY(), wp.getZ()); }
                     }
-                    m.waitUntil = now + 20 + rng.nextInt(40);
+                    m.waitUntil = now + (m.style.equals("coordinated") ? 30 : m.style.equals("scattered") ? 0 : 20 + rng.nextInt(40));
                 }
             } else {
                 double step = m.speed * (m.sprint ? 1.3 : 1.0) * 4.317 * 0.25;             // blocks per 5-tick update
-                double factor = lag > 7 ? 0.0 : lag > 4 ? 0.5 : 1.0;                       // the column slows for stragglers
+                double factor = switch (m.style) {                                         // the column slows for stragglers
+                    case "coordinated" -> lag > 4.5 ? 0.0 : lag > 2.5 ? 0.5 : 1.0;           // tight: nobody gets ahead
+                    case "scattered" -> lag > 16 ? 0.4 : 1.0;                                // everyone just gets there
+                    default -> lag > 7 ? 0.0 : lag > 4 ? 0.5 : 1.0;
+                };
                 double adv = Math.min(dist, step * factor);
                 toWp.normalize();
                 m.center.add(toWp.clone().multiply(adv));
@@ -370,11 +441,11 @@ final class MarchManager {
         Slot s = m.slots.get(t.getNPC().getId());
         Entity e = t.getNPC().getEntity();
         Brain b = t.brain();
-        if (b.combat().engaged()) return;                                                   // fighting comes first
+        if (b.combat().engaged() || b.escaping()) return;                                   // fighting / climbing out of a hole comes first
         if (now >= s.jitterAt) {                                                           // nobody keeps a perfect formation
-            s.jitterAt = now + 100 + rng.nextInt(100);
-            s.jx = (rng.nextDouble() - 0.5) * 1.2;
-            s.jz = (rng.nextDouble() - 0.5) * 1.2;
+            s.jitterAt = now + (m.style.equals("coordinated") ? 200 + rng.nextInt(100) : m.style.equals("scattered") ? 60 + rng.nextInt(80) : 100 + rng.nextInt(100));
+            s.jx = (rng.nextDouble() - 0.5) * s.loose;
+            s.jz = (rng.nextDouble() - 0.5) * s.loose;
         }
         Vector sp = slotVec(m, s);
         Location here = e.getLocation();
@@ -384,7 +455,7 @@ final class MarchManager {
         if (now < s.holdUntil) return;
         boolean sprint = m.sprint || d > 9;
         b.setTravelJump((m.sprintJump && d > 1.5) || (sprint && d > 6 && s.jumpy));   // speed=sprintjump: everyone sprint-jumps the whole way
-        if (d < 1.2) {
+        if (d < (m.style.equals("scattered") ? 2.2 : m.style.equals("coordinated") ? 0.9 : 1.2)) {
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
             b.setTravelJump(false);
@@ -398,7 +469,8 @@ final class MarchManager {
         }
         if (now >= s.retargetAt || !nav.isNavigating()) {
             s.retargetAt = now + 8 + rng.nextInt(8);
-            if (rng.nextDouble() < 0.03) { s.holdUntil = now + 10 + rng.nextInt(20); return; }   // a moment of hesitation
+            double hes = m.style.equals("coordinated") ? 0 : m.style.equals("scattered") ? 0.06 : 0.03;
+            if (rng.nextDouble() < hes) { s.holdUntil = now + 10 + rng.nextInt(20); return; }   // a moment of hesitation
             Location goal = Ground.standable(m.world, sp.getX(), sp.getZ(), here.getBlockY());
             if (goal == null) goal = new Location(m.world, sp.getX(), here.getY(), sp.getZ());
             nav.getLocalParameters().speedModifier((float) (m.speed * s.pace * (sprint ? 1.3 : 1.0)));

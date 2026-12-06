@@ -2,6 +2,7 @@ package dev.npclife;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.bukkit.Bukkit;
 import org.bukkit.scheduler.BukkitTask;
@@ -17,6 +18,10 @@ import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -27,22 +32,31 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Names for soldiers, taken from REAL Minecraft accounts.
+ * Names (and skins) for soldiers, taken from REAL Minecraft accounts that have a REAL skin.
  *
- * Candidate usernames (from names.txt first, then generated in the style real players use) are checked against Mojang's own
- * account database (the official bulk profile lookup, 10 names per request). Only names that belong to an existing account
- * are kept; they are cached in plugins/NPCLife/verified-names.txt so the pool survives restarts. The checks run in the
- * background on the server, slowly enough to stay inside Mojang's rate limits. Soldiers spawned with a verified name also
- * get that account's skin.
+ * Candidate usernames (names.txt first, then generated in the style real players use) are checked against Mojang's own
+ * account database (the official bulk profile lookup, 10 names per request). Every account that exists is then looked up on
+ * Mojang's session server (the same skin data NameMC shows): accounts still wearing a default skin (Steve, Alex and the other
+ * built-in ones) are skipped, and the search goes on until an account with a real, custom skin turns up. Accepted accounts
+ * are cached with their signed skin in plugins/NPCLife/verified-skins.txt, so soldiers get the right skin straight away,
+ * without Citizens having to fetch it. All checks run in the background, slowly enough to stay inside Mojang's rate limits.
  */
 final class NameManager {
-    record Pick(String name, boolean real) { }
+    record Pick(String name, boolean real, String skinValue, String skinSignature) {
+        boolean hasSkin() { return skinValue != null && skinSignature != null; }
+    }
+    private record Skin(String name, String value, String signature) { }
+    private record Profile(String name, String id) { }
 
     private static final Pattern VALID = Pattern.compile("^[A-Za-z0-9_]{3,16}$");
     private static final String[] LOOKUP = {
             "https://api.minecraftservices.com/minecraft/profile/lookup/bulk/byname",
             "https://api.mojang.com/profiles/minecraft"};
-
+    private static final String SESSION = "https://sessionserver.mojang.com/session/minecraft/profile/";
+    /** Texture hashes of Minecraft's built-in default skins (more can be added in config: default-skin-hashes). */
+    private static final Set<String> DEFAULT_HASHES = Set.of(
+            "1a4af718455d4aab528e7a61f86fa25e6a369d1768dcb13f7df319a713eb810b",   // Steve (classic)
+            "3b60a1f6d562f52aaebbf1434f1de147933a3affe0e764fa49ea057536623cd3");  // Alex (slim)
     // building blocks for candidates that look like real usernames (most of these combinations are taken accounts)
     private static final String[] FIRST = {"Alex", "Jake", "Ryan", "Liam", "Noah", "Ethan", "Lucas", "Mason", "Logan", "Owen", "Dylan", "Tyler", "Kyle",
             "Sam", "Max", "Ben", "Leo", "Finn", "Jack", "Luke", "Adam", "Nate", "Cole", "Evan", "Josh", "Zach", "Matt", "Nick", "Chris", "Dan",
@@ -57,99 +71,150 @@ final class NameManager {
 
     private final NPCLifePlugin plugin;
     private final List<String> fileNames = new ArrayList<>();         // names.txt (not checked yet)
-    private final List<String> verified = Collections.synchronizedList(new ArrayList<>());
-    private final Set<String> verifiedLower = Collections.synchronizedSet(new HashSet<>());
-    private final Set<String> checked = Collections.synchronizedSet(new HashSet<>());   // already asked Mojang about (taken or not)
+    private final List<String> recheck = Collections.synchronizedList(new ArrayList<>());   // names to check (old cache, soldiers already in the world)
+    private final List<Skin> verified = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, Skin> byName = new ConcurrentHashMap<>();
+    private final Set<String> checked = ConcurrentHashMap.newKeySet();      // already asked Mojang about (taken or not)
+    private final Set<String> rejected = ConcurrentHashMap.newKeySet();     // no such account, or it wears a default skin
+    private final ConcurrentLinkedQueue<Profile> pending = new ConcurrentLinkedQueue<>();   // real accounts waiting for their skin check
     private final Random rng = new Random();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
-    private BukkitTask task;
-    private volatile long backoffUntil;
-    private volatile boolean busy;
+    private BukkitTask task, skinTask;
+    private volatile long backoffUntil, skinBackoffUntil;
+    private volatile boolean busy, skinBusy;
     private volatile String lastError;
+    private volatile int defaultSkipped;
 
     NameManager(NPCLifePlugin plugin) { this.plugin = plugin; }
 
-    private File verifiedFile() { return new File(plugin.getDataFolder(), "verified-names.txt"); }
+    private File skinFile() { return new File(plugin.getDataFolder(), "verified-skins.txt"); }
+    private File oldFile() { return new File(plugin.getDataFolder(), "verified-names.txt"); }
 
     void load() {
         fileNames.clear();
         verified.clear();
-        verifiedLower.clear();
+        byName.clear();
+        recheck.clear();
+        pending.clear();
         File f = new File(plugin.getDataFolder(), "names.txt");
         try {
             plugin.getDataFolder().mkdirs();
             if (!f.exists()) Files.writeString(f.toPath(), "# Optional: Minecraft usernames to try first (one per line). Every name is checked against Mojang -\n"
-                    + "# only names of real accounts are used. Verified names are cached in verified-names.txt.\n");
+                    + "# only real accounts with a real (non-default) skin are used. They are cached in verified-skins.txt.\n");
             Set<String> seen = new HashSet<>();
             for (String line : Files.readAllLines(f.toPath())) {
                 String n = line.trim();
                 if (!n.isEmpty() && !n.startsWith("#") && VALID.matcher(n).matches() && seen.add(n.toLowerCase(Locale.ROOT))) fileNames.add(n);
             }
-            if (verifiedFile().exists())
-                for (String line : Files.readAllLines(verifiedFile().toPath())) {
+            if (skinFile().exists())
+                for (String line : Files.readAllLines(skinFile().toPath())) {
+                    String[] p = line.split("\t");
+                    if (p.length != 3 || !VALID.matcher(p[0]).matches()) continue;
+                    Skin sk = new Skin(p[0], p[1], p[2]);
+                    if (byName.putIfAbsent(p[0].toLowerCase(Locale.ROOT), sk) == null) { verified.add(sk); checked.add(p[0].toLowerCase(Locale.ROOT)); }
+                }
+            if (oldFile().exists())                                            // names from older versions: re-check them for a real skin
+                for (String line : Files.readAllLines(oldFile().toPath())) {
                     String n = line.trim();
-                    if (VALID.matcher(n).matches() && verifiedLower.add(n.toLowerCase(Locale.ROOT))) { verified.add(n); checked.add(n.toLowerCase(Locale.ROOT)); }
+                    if (VALID.matcher(n).matches() && !byName.containsKey(n.toLowerCase(Locale.ROOT)) && !checked.contains(n.toLowerCase(Locale.ROOT))) recheck.add(n);
                 }
         } catch (IOException ex) { plugin.getLogger().warning("Could not read the name lists: " + ex); }
         if (task != null) task.cancel();
-        // keep the pool topped up in the background: one lookup (10 names) every 2 seconds while it is below the target
+        if (skinTask != null) skinTask.cancel();
+        // keep the pool topped up in the background: one account lookup (10 names) every 2 s, one skin check every skin-check-ticks
         task = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::refillStep, 60L, 40L);
+        long every = Math.max(5, plugin.getConfig().getLong("skin-check-ticks", 15));
+        skinTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::skinStep, 80L, every);
+        startAutoFix();
     }
 
-    void stop() { if (task != null) task.cancel(); }
+    void stop() { if (task != null) task.cancel(); if (skinTask != null) skinTask.cancel(); if (fixTask != null) fixTask.cancel(); }
 
     int fileCount() { return fileNames.size(); }
     int verifiedCount() { return verified.size(); }
+    int pendingCount() { return pending.size() + recheck.size(); }
+    int defaultSkipped() { return defaultSkipped; }
     String lastError() { return lastError; }
 
-    /** Count unique names (real accounts first), none of which appear (case-insensitively) in {@code used}. */
-    List<Pick> take(int count, Set<String> used) {
-        List<String> real;
+    /** OK = real account with a real skin; BAD = no such account / default skin; UNKNOWN = not checked yet (queued now). */
+    enum Status { OK, BAD, UNKNOWN }
+
+    Status status(String name) {
+        String l = name.toLowerCase(Locale.ROOT);
+        if (byName.containsKey(l)) return Status.OK;
+        if (rejected.contains(l)) return Status.BAD;
+        if (!checked.contains(l) && VALID.matcher(name).matches() && !recheck.contains(name)) recheck.add(name);
+        if (!VALID.matcher(name).matches()) return Status.BAD;
+        return Status.UNKNOWN;
+    }
+
+    /** Count unique names (real accounts with real skins first), none of which appear (case-insensitively) in {@code used}. */
+    List<Pick> take(int count, Set<String> used) { return take(count, used, true); }
+
+    List<Pick> take(int count, Set<String> used, boolean fillWithGenerated) {
+        List<Skin> real;
         synchronized (verified) { real = new ArrayList<>(verified); }
         Collections.shuffle(real, rng);
         List<Pick> out = new ArrayList<>();
-        for (String n : real) {
+        for (Skin sk : real) {
             if (out.size() >= count) break;
-            if (used.add(n.toLowerCase(Locale.ROOT))) out.add(new Pick(n, true));
+            if (used.add(sk.name().toLowerCase(Locale.ROOT))) out.add(new Pick(sk.name(), true, sk.value(), sk.signature()));
         }
         int guard = 0;
-        while (out.size() < count && guard++ < 20000) {                           // pool too small: generated names (no skin) fill the rest
-            String g = candidate();
-            if (used.add(g.toLowerCase(Locale.ROOT))) out.add(new Pick(g, false));
+        while (fillWithGenerated && out.size() < count && guard++ < 20000) {      // pool too small: generated names fill the rest,
+            String g = candidate();                                                // wearing a real player's skin (never a default one) when we have any
+            if (!used.add(g.toLowerCase(Locale.ROOT))) continue;
+            Skin borrow = real.isEmpty() ? null : real.get(rng.nextInt(real.size()));
+            out.add(new Pick(g, false, borrow == null ? null : borrow.value(), borrow == null ? null : borrow.signature()));
         }
         Collections.shuffle(out, rng);
         return out;
     }
 
     /** Ask for a refill now (e.g. after spawning a big army). */
-    void requestRefill() { backoffUntil = 0; }
+    void requestRefill() { backoffUntil = 0; skinBackoffUntil = 0; }
 
     private void refillStep() {
         int target = plugin.getConfig().getInt("names-pool-target", 300);
-        if (busy || verified.size() >= target || System.currentTimeMillis() < backoffUntil) return;
-        if (!plugin.getConfig().getBoolean("verify-names-online", true)) return;
+        if (busy || System.currentTimeMillis() < backoffUntil || !plugin.getConfig().getBoolean("verify-names-online", true)) return;
+        if (recheck.isEmpty() && (verified.size() >= target || pending.size() >= 20)) return;
         busy = true;
         try {
             List<String> batch = new ArrayList<>();
-            synchronized (fileNames) {
-                for (String n : fileNames) {
-                    if (batch.size() >= 10) break;
-                    if (!checked.contains(n.toLowerCase(Locale.ROOT))) batch.add(n);
+            synchronized (recheck) {
+                for (java.util.Iterator<String> it = recheck.iterator(); it.hasNext() && batch.size() < 10;) {
+                    String n = it.next();
+                    it.remove();
+                    if (!checked.contains(n.toLowerCase(Locale.ROOT)) && !batch.contains(n)) batch.add(n);
                 }
             }
-            int guard = 0;
-            while (batch.size() < 10 && guard++ < 200) {
-                String c = candidate();
-                if (!checked.contains(c.toLowerCase(Locale.ROOT)) && !batch.contains(c)) batch.add(c);
+            if (verified.size() < target) {
+                synchronized (fileNames) {
+                    for (String n : fileNames) {
+                        if (batch.size() >= 10) break;
+                        if (!checked.contains(n.toLowerCase(Locale.ROOT)) && !batch.contains(n)) batch.add(n);
+                    }
+                }
+                int guard = 0;
+                while (batch.size() < 10 && guard++ < 200) {
+                    String c = candidate();
+                    if (!checked.contains(c.toLowerCase(Locale.ROOT)) && !batch.contains(c)) batch.add(c);
+                }
             }
-            List<String> found = lookup(batch);
-            if (found == null) return;
-            for (String b : batch) checked.add(b.toLowerCase(Locale.ROOT));
-            List<String> added = new ArrayList<>();
-            for (String n : found) if (VALID.matcher(n).matches() && verifiedLower.add(n.toLowerCase(Locale.ROOT))) { verified.add(n); added.add(n); }
-            if (!added.isEmpty())
-                Files.writeString(verifiedFile().toPath(), String.join("\n", added) + "\n", StandardCharsets.UTF_8,
-                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            if (batch.isEmpty()) return;
+            List<Profile> found = lookup(batch);
+            if (found == null) { synchronized (recheck) { for (String b : batch) if (!recheck.contains(b)) recheck.add(b); } return; }
+            Set<String> exists = new HashSet<>();
+            for (Profile pr : found) {
+                if (!VALID.matcher(pr.name()).matches()) continue;
+                exists.add(pr.name().toLowerCase(Locale.ROOT));
+                if (!byName.containsKey(pr.name().toLowerCase(Locale.ROOT))) pending.add(pr);
+            }
+            for (String b : batch) {
+                String l = b.toLowerCase(Locale.ROOT);
+                checked.add(l);
+                if (!exists.contains(l)) rejected.add(l);                       // no such account
+            }
             lastError = null;
         } catch (Exception ex) {
             lastError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
@@ -157,8 +222,62 @@ final class NameManager {
         } finally { busy = false; }
     }
 
-    /** Mojang bulk lookup: returns the correctly-cased names of the accounts that exist, or null if the lookup failed. */
-    private List<String> lookup(List<String> names) throws Exception {
+    /** One account at a time: fetch its signed skin from Mojang's session server; default skins are skipped. */
+    private void skinStep() {
+        if (skinBusy || System.currentTimeMillis() < skinBackoffUntil || pending.isEmpty()) return;
+        skinBusy = true;
+        Profile pr = pending.poll();
+        try {
+            if (pr == null) return;
+            HttpRequest req = HttpRequest.newBuilder(URI.create(SESSION + pr.id() + "?unsigned=false")).timeout(Duration.ofSeconds(10)).GET().build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 429) { pending.add(pr); skinBackoffUntil = System.currentTimeMillis() + 60_000; lastError = "skin checks rate limited by Mojang (waiting 60 s)"; return; }
+            if (res.statusCode() == 204 || res.statusCode() == 404) { rejected.add(pr.name().toLowerCase(Locale.ROOT)); return; }
+            if (res.statusCode() != 200) { pending.add(pr); skinBackoffUntil = System.currentTimeMillis() + 20_000; lastError = "HTTP " + res.statusCode() + " from the session server"; return; }
+            JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
+            String value = null, sig = null;
+            if (root.has("properties"))
+                for (JsonElement e : root.getAsJsonArray("properties")) {
+                    JsonObject o = e.getAsJsonObject();
+                    if ("textures".equals(o.get("name").getAsString())) { value = o.get("value").getAsString(); sig = o.has("signature") ? o.get("signature").getAsString() : null; }
+                }
+            String name = root.has("name") ? root.get("name").getAsString() : pr.name();
+            String l = name.toLowerCase(Locale.ROOT);
+            if (value == null || sig == null || !customSkin(value)) {             // default skin: skip it and keep looking
+                rejected.add(l);
+                rejected.add(pr.name().toLowerCase(Locale.ROOT));
+                defaultSkipped++;
+                return;
+            }
+            Skin sk = new Skin(name, value, sig);
+            if (byName.putIfAbsent(l, sk) == null) {
+                verified.add(sk);
+                Files.writeString(skinFile().toPath(), name + "\t" + value + "\t" + sig + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            }
+        } catch (Exception ex) {
+            if (pr != null) pending.add(pr);
+            lastError = "skin check: " + ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            skinBackoffUntil = System.currentTimeMillis() + 30_000;
+        } finally { skinBusy = false; }
+    }
+
+    /** True if the textures property holds a custom skin (not missing, not one of Minecraft's built-in default skins). */
+    private boolean customSkin(String b64) {
+        try {
+            JsonObject tex = JsonParser.parseString(new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8)).getAsJsonObject();
+            if (!tex.has("textures")) return false;
+            JsonObject t = tex.getAsJsonObject("textures");
+            if (!t.has("SKIN")) return false;                                    // no skin set = Steve/Alex/... picked by UUID
+            String url = t.getAsJsonObject("SKIN").get("url").getAsString();
+            String hash = url.substring(url.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (DEFAULT_HASHES.contains(hash)) return false;
+            for (String h : plugin.getConfig().getStringList("default-skin-hashes")) if (hash.equalsIgnoreCase(h.trim())) return false;
+            return true;
+        } catch (Exception ex) { return false; }
+    }
+
+    /** Mojang bulk lookup: returns the accounts that exist (correctly-cased name + id), or null if the lookup failed. */
+    private List<Profile> lookup(List<String> names) throws Exception {
         JsonArray body = new JsonArray();
         for (String n : names) body.add(n);
         for (String url : LOOKUP) {
@@ -167,11 +286,12 @@ final class NameManager {
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 429) { backoffUntil = System.currentTimeMillis() + 60_000; lastError = "rate limited by Mojang (waiting 60 s)"; return null; }
             if (res.statusCode() != 200) { lastError = "HTTP " + res.statusCode() + " from " + url; continue; }
-            List<String> out = new ArrayList<>();
+            List<Profile> out = new ArrayList<>();
             JsonElement root = JsonParser.parseString(res.body());
             if (root.isJsonArray())
                 for (JsonElement e : root.getAsJsonArray())
-                    if (e.isJsonObject() && e.getAsJsonObject().has("name")) out.add(e.getAsJsonObject().get("name").getAsString());
+                    if (e.isJsonObject() && e.getAsJsonObject().has("name") && e.getAsJsonObject().has("id"))
+                        out.add(new Profile(e.getAsJsonObject().get("name").getAsString(), e.getAsJsonObject().get("id").getAsString()));
             return out;
         }
         backoffUntil = System.currentTimeMillis() + 60_000;
@@ -193,10 +313,55 @@ final class NameManager {
         return s.length() > 16 ? s.substring(0, 16) : s;
     }
 
+    // ------------------------------------------------------------------ soldiers already in the world
+    static void applySkin(net.citizensnpcs.api.npc.NPC npc, Pick pk) {
+        try {
+            net.citizensnpcs.trait.SkinTrait st = npc.getOrAddTrait(net.citizensnpcs.trait.SkinTrait.class);
+            if (pk.hasSkin()) st.setSkinPersistent(pk.name(), pk.skinSignature(), pk.skinValue());   // the checked skin itself: never a default one
+            else st.setSkinName(pk.name());
+        } catch (Throwable ex) { /* skins are optional */ }
+    }
+
+    /**
+     * Gives army soldiers whose name turned out NOT to be a real account with a real skin (default skin, no such account,
+     * a generated filler name) a new verified name and skin. Soldiers in a fight or on a job are left alone unless includeBusy.
+     */
+    int fixSoldiers(int max, boolean includeBusy) {
+        Set<String> used = new HashSet<>();
+        for (net.citizensnpcs.api.npc.NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) used.add(org.bukkit.ChatColor.stripColor(n.getName()).toLowerCase(Locale.ROOT));
+        int fixed = 0;
+        for (net.citizensnpcs.api.npc.NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) {
+            if (fixed >= max) break;
+            if (!n.hasTrait(LifeTrait.class) || !n.isSpawned()) continue;
+            LifeTrait t = n.getOrAddTrait(LifeTrait.class);
+            if (!t.isArmy()) continue;
+            if (!includeBusy && (t.brain().combat().engaged() || t.brain().scripted || t.brain().escaping())) continue;
+            if (status(org.bukkit.ChatColor.stripColor(n.getName())) != Status.BAD) continue;
+            List<Pick> p = take(1, used, false);
+            if (p.isEmpty()) break;                                              // nothing verified to hand out yet
+            org.bukkit.Location at = n.getEntity().getLocation();
+            n.despawn(net.citizensnpcs.api.event.DespawnReason.PENDING_RESPAWN);
+            n.setName(p.get(0).name());
+            applySkin(n, p.get(0));
+            n.spawn(at);
+            fixed++;
+        }
+        return fixed;
+    }
+
+    private BukkitTask fixTask;
+
+    void startAutoFix() {
+        if (fixTask != null) fixTask.cancel();
+        fixTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (plugin.getConfig().getBoolean("auto-fix-soldier-names", true)) fixSoldiers(4, false);
+        }, 400L, 600L);
+    }
+
     /** Pool contents for the command. */
     Set<String> sample(int n) {
         Set<String> out = new LinkedHashSet<>();
-        synchronized (verified) { for (String v : verified) { if (out.size() >= n) break; out.add(v); } }
+        synchronized (verified) { for (Skin v : verified) { if (out.size() >= n) break; out.add(v.name()); } }
         return out;
     }
 }

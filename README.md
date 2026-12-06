@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.8.jar
+    mvn package            # -> target/NPCLife-0.9.9.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.8.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.9.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,11 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.9
+- Soldier names come only from real accounts that wear a real (non-default) skin: every account is checked on Mojang's session server and default skins are skipped. The signed skin is cached (verified-skins.txt) and applied directly. `army names fix` renames soldiers that have a default skin / fake name; idle ones are fixed automatically.
+- Marching: `style=coordinated|normal|scattered` and new formations: file, double, wide, staggered, vee, echelon, diamond, square, ring, scatter, `random` (`army march formations`).
+- Calmer heads: slower, smoother turns, fewer glances and fidgets, no flicking when turning to run (`head-turn-speed`).
 
 ## New in 0.9.8
 - `army surround ... size=<blocks>` and `army surround size <blocks|auto>` (saved): ring size is configurable (`surround:` in config.yml).
