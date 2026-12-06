@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.11.jar
+    mvn package            # -> target/NPCLife-0.9.12.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.11.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.12.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,9 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.12
+- Saved armies: `army save <name> [team=|army=|all]`, `army load <name> [here|original] [team=] [army=] [formation=saved|grid|circle|line] [dupes]`, `army saves`, `army deletesave <name>`. Keeps names, exact skins, skill, style, kit, combat mode, team/army, leader and formation (plugins/NPCLife/armies/).
 
 ## New in 0.9.11
 - Sprint-jumping works like a player holding sprint + jump: a jump the moment it lands, with vanilla's sprint-jump boost (marching, surround/follow, retreat, chasing, the sprintjump command).

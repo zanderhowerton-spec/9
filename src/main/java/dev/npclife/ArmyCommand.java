@@ -14,6 +14,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import org.bukkit.configuration.file.YamlConfiguration;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -43,6 +45,10 @@ final class ArmyCommand {
         try {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "spawn" -> spawn(s, a);
+                case "save" -> saveArmy(s, a);
+                case "load" -> loadArmy(s, a);
+                case "saves" -> listSaves(s);
+                case "deletesave" -> deleteSave(s, a);
                 case "respawn" -> respawn(s, a);
                 case "remove" -> remove(s, a);
                 case "select" -> select(s, a);
@@ -74,6 +80,7 @@ final class ArmyCommand {
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
                 "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill|fix]   <gray>- names + skins of real accounts with real (non-default) skins; fix renames soldiers that have a default skin</gray>",
                 "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
+                "army save <name> [team=<team>|army=<army>|all] | army load <name> [here|original] [team=..] [army=..] [formation=saved|grid|circle|line] [dupes] | army saves | army deletesave <name>   <gray>- keep an army (names, skins, skills, kits) and spawn it back any time</gray>",
                 "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto] | army surround set <setting> <value> | army surround settings | army surround reset   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
                 "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto] | army follow set|settings|reset   <gray>- the army rings round its leader and comes along, no attacking</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
@@ -185,6 +192,219 @@ final class ArmyCommand {
             spot.setYaw((float) Math.toDegrees(Math.atan2(-look.getX(), look.getZ())));   // face the player
             out.add(spot);
         }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ saved armies: same names, skins, skills, kits - spawn them back any time
+    private File savesDir() { File d = new File(pl.getDataFolder(), "armies"); d.mkdirs(); return d; }
+
+    private static String saveId(String n) { return n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", ""); }
+
+    private void saveArmy(CommandSender s, String[] a) {
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army save <name> [team=<team>|army=<army>|all]   (no team/army = your selection)"); return; }
+        String id = saveId(a[2]);
+        if (id.isEmpty()) { LifeCommand.err(s, "Use letters, numbers, _ or - for the save name."); return; }
+        Map<String, String> opt = options(a, 3);
+        List<LifeTrait> members = pickSoldiers(s, a, opt);
+        if (members == null) { members = new ArrayList<>(); for (LifeTrait t : lc.targets(s)) if (t.isArmy()) members.add(t); }
+        if (members.isEmpty()) { LifeCommand.err(s, "Nobody to save (select your army, or add team=<name> / army=<name> / all)."); return; }
+        YamlConfiguration y = new YamlConfiguration();
+        List<Map<String, Object>> list = new ArrayList<>();
+        double cx = 0, cy = 0, cz = 0;
+        int placed = 0;
+        String world = null;
+        for (LifeTrait t : members) {
+            Location l = t.getNPC().isSpawned() ? t.getNPC().getEntity().getLocation() : t.getNPC().getStoredLocation();
+            if (l == null || l.getWorld() == null) continue;
+            if (world == null) world = l.getWorld().getName();
+            if (!l.getWorld().getName().equals(world)) continue;
+            cx += l.getX(); cy += l.getY(); cz += l.getZ(); placed++;
+        }
+        if (placed > 0) { cx /= placed; cy /= placed; cz /= placed; }
+        float yaw = s instanceof Player p ? p.getLocation().getYaw() : 0f;
+        for (LifeTrait t : members) {
+            NPC n = t.getNPC();
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("name", n.getName());
+            try {
+                SkinTrait st = n.getOrAddTrait(SkinTrait.class);
+                if (st.getSkinName() != null) m.put("skin-name", st.getSkinName());
+                if (st.getTexture() != null) m.put("skin-texture", st.getTexture());
+                if (st.getSignature() != null) m.put("skin-signature", st.getSignature());
+            } catch (Throwable ex) { /* no skin */ }
+            m.put("team", t.team());
+            m.put("army", t.armyName());
+            m.put("skill", t.skill());
+            if (t.style() != null) m.put("style", t.style());
+            if (t.kit() != null) m.put("kit", t.kit());
+            if (t.combatMode() != null) m.put("combat", t.combatMode());
+            for (String g : new String[]{t.team(), t.armyName()})
+                if (g != null && n.getUniqueId().equals(pl.teams().leaderOf(g))) m.put("leader-of", g);
+            Location l = n.isSpawned() ? n.getEntity().getLocation() : n.getStoredLocation();
+            if (l != null && l.getWorld() != null && l.getWorld().getName().equals(world)) {
+                m.put("x", l.getX()); m.put("y", l.getY()); m.put("z", l.getZ()); m.put("yaw", (double) l.getYaw());
+            }
+            list.add(m);
+        }
+        y.set("saved-by", s.getName());
+        y.set("saved-at", System.currentTimeMillis());
+        y.set("world", world);
+        y.set("center", List.of(cx, cy, cz));
+        y.set("facing", (double) yaw);
+        y.set("soldiers", list);
+        File f = new File(savesDir(), id + ".yml");
+        boolean existed = f.exists();
+        try { y.save(f); } catch (Exception ex) { LifeCommand.err(s, "Could not save: " + ex.getMessage()); return; }
+        LifeCommand.say(s, (existed ? "Overwrote" : "Saved") + " army <white>" + id + "</white> with <white>" + list.size() + "</white> soldier(s) - names, skins, skills, styles, kits, teams and the formation. "
+                + "Spawn it back: <white>/npcx army load " + id + "</white>");
+    }
+
+    private void loadArmy(CommandSender s, String[] a) {
+        if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only (the army spawns around you)."); return; }
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army load <name> [here|original] [team=<new team>] [army=<new label>] [formation=saved|grid|circle|line] [spacing=2] [dupes]"); return; }
+        File f = new File(savesDir(), saveId(a[2]) + ".yml");
+        if (!f.exists()) { LifeCommand.err(s, "No saved army called '" + a[2] + "'. See them: /npcx army saves"); return; }
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
+        Map<String, String> opt = options(a, 3);
+        List<String> flags = new ArrayList<>();
+        for (int i = 3; i < a.length; i++) if (!a[i].contains("=")) flags.add(a[i].toLowerCase(Locale.ROOT));
+        boolean original = flags.contains("original");
+        boolean dupes = flags.contains("dupes");
+        String form = opt.getOrDefault("formation", "saved").toLowerCase(Locale.ROOT);
+        double spacing = 2;
+        try { spacing = Math.max(1, Double.parseDouble(opt.getOrDefault("spacing", "2"))); } catch (NumberFormatException ex) { /* default */ }
+        String newTeam = opt.containsKey("team") ? opt.get("team").toLowerCase(Locale.ROOT) : null;
+        String newArmy = opt.containsKey("army") ? opt.get("army").toLowerCase(Locale.ROOT) : null;
+
+        List<Map<?, ?>> raw = y.getMapList("soldiers");
+        Set<String> used = new HashSet<>();
+        for (NPC n : CitizensAPI.getNPCRegistry()) if (n.isSpawned()) used.add(org.bukkit.ChatColor.stripColor(n.getName()).toLowerCase(Locale.ROOT));
+        for (Player op : Bukkit.getOnlinePlayers()) used.add(op.getName().toLowerCase(Locale.ROOT));
+        List<Map<?, ?>> todo = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (Map<?, ?> m : raw) {
+            String name = String.valueOf(m.get("name"));
+            if (!dupes && !used.add(org.bukkit.ChatColor.stripColor(name).toLowerCase(Locale.ROOT))) { skipped.add(name); continue; }
+            todo.add(m);
+        }
+        if (todo.isEmpty()) { LifeCommand.err(s, "Everyone in '" + a[2] + "' is already in the world" + (skipped.isEmpty() ? "" : " (add <white>dupes</white> to spawn copies anyway)") + "."); return; }
+        int max = pl.getConfig().getInt("army-max", 100);
+        if (todo.size() > max) todo = todo.subList(0, max);
+
+        // where each one goes
+        World w = p.getWorld();
+        List<Location> spots = new ArrayList<>();
+        List<Double> c = y.getDoubleList("center");
+        boolean haveShape = c.size() == 3 && todo.stream().allMatch(m -> m.get("x") instanceof Number && m.get("z") instanceof Number);
+        if (original) {
+            World ow = Bukkit.getWorld(y.getString("world", ""));
+            if (ow == null || !haveShape) { LifeCommand.err(s, "The saved spots aren't available (world missing or not saved) - loading around you instead."); original = false; }
+            else for (Map<?, ?> m : todo) {
+                double x = ((Number) m.get("x")).doubleValue(), z = ((Number) m.get("z")).doubleValue(), yy = m.get("y") instanceof Number n ? n.doubleValue() : 64;
+                Location spot = Ground.crowdSpot(ow, x, z, (int) Math.floor(yy));
+                if (spot == null) spot = new Location(ow, x, yy, z);
+                spot.setYaw(m.get("yaw") instanceof Number n ? n.floatValue() : 0f);
+                spots.add(spot);
+            }
+        }
+        if (!original) {
+            if (form.equals("saved") && haveShape) {                            // the same shape, turned to face the way you face
+                double rot = Math.toRadians(p.getLocation().getYaw() - y.getDouble("facing", 0));
+                Location me = p.getLocation();
+                Vector f0 = me.getDirection().setY(0);
+                if (f0.lengthSquared() < 0.01) f0 = new Vector(0, 0, 1);
+                f0.normalize().multiply(4);                                     // a few blocks in front of you
+                for (Map<?, ?> m : todo) {
+                    double dx = ((Number) m.get("x")).doubleValue() - c.get(0), dz = ((Number) m.get("z")).doubleValue() - c.get(2);
+                    double rx = dx * Math.cos(rot) - dz * Math.sin(rot), rz = dx * Math.sin(rot) + dz * Math.cos(rot);
+                    double x = me.getX() + f0.getX() + rx, z = me.getZ() + f0.getZ() + rz;
+                    Location spot = Ground.crowdSpot(w, x, z, me.getBlockY());
+                    for (int tries = 0; spot == null && tries < 12; tries++) spot = Ground.crowdSpot(w, x + (rng.nextDouble() - 0.5) * 6, z + (rng.nextDouble() - 0.5) * 6, me.getBlockY());
+                    if (spot == null) spot = new Location(w, x, me.getY(), z);
+                    float sy = m.get("yaw") instanceof Number n ? n.floatValue() : me.getYaw();
+                    spot.setYaw((float) (sy + Math.toDegrees(rot)));
+                    spots.add(spot);
+                }
+            } else spots = formation(p, todo.size(), form.equals("saved") ? "grid" : form, spacing);
+        }
+
+        final List<Map<?, ?>> go = todo;
+        final List<Location> where = spots;
+        final boolean vulnerable = pl.getConfig().getBoolean("army-vulnerable", true);
+        final int perTick = Math.max(1, pl.getConfig().getInt("army-spawn-per-tick", 4));
+        final List<Integer> ids = new ArrayList<>();
+        LifeCommand.say(s, "Loading army <white>" + saveId(a[2]) + "</white>: <white>" + go.size() + "</white> soldier(s)"
+                + (skipped.isEmpty() ? "" : " (" + skipped.size() + " already in the world, skipped - add <white>dupes</white> to spawn copies)") + "...");
+        new BukkitRunnable() {
+            int i = 0;
+            @Override public void run() {
+                for (int k = 0; k < perTick && i < go.size(); k++, i++) {
+                    Map<?, ?> m = go.get(i);
+                    String name = String.valueOf(m.get("name"));
+                    String team = newTeam != null ? newTeam : m.get("team") != null ? String.valueOf(m.get("team")) : "army";
+                    String label = newArmy != null ? newArmy : newTeam != null ? newTeam : m.get("army") != null ? String.valueOf(m.get("army")) : team;
+                    if (!pl.teams().exists(team)) pl.teams().create(team);
+                    NPC npc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, name);
+                    LifeTrait t = npc.getOrAddTrait(LifeTrait.class);
+                    t.setArmy(true);
+                    t.setTeam(team);
+                    t.setArmyName(label);
+                    t.setSkill(m.get("skill") instanceof Number n ? n.doubleValue() : 0.5);
+                    if (m.get("style") != null) t.setStyle(String.valueOf(m.get("style")));
+                    if (m.get("kit") != null && pl.kits().get(String.valueOf(m.get("kit"))) != null) t.setKit(String.valueOf(m.get("kit")));
+                    if (m.get("combat") != null) t.setCombatMode(String.valueOf(m.get("combat")));
+                    npc.setProtected(!vulnerable);
+                    MetaUtil.set(npc, "RESPAWN_DELAY", -1);
+                    try {
+                        SkinTrait st = npc.getOrAddTrait(SkinTrait.class);
+                        Object tex = m.get("skin-texture"), sig = m.get("skin-signature"), sn = m.get("skin-name");
+                        if (tex != null && sig != null) st.setSkinPersistent(sn != null ? String.valueOf(sn) : name, String.valueOf(sig), String.valueOf(tex));   // the exact saved skin
+                        else st.setSkinName(sn != null ? String.valueOf(sn) : name);
+                    } catch (Throwable ex) { /* skins are optional */ }
+                    npc.spawn(where.get(Math.min(i, where.size() - 1)));
+                    ids.add(npc.getId());
+                    Object lead = m.get("leader-of");
+                    if (lead != null) {                                         // they led their team/army when saved: lead it again
+                        String g = newTeam != null && String.valueOf(lead).equalsIgnoreCase(String.valueOf(m.get("team"))) ? newTeam
+                                : newArmy != null && String.valueOf(lead).equalsIgnoreCase(String.valueOf(m.get("army"))) ? newArmy : String.valueOf(lead);
+                        pl.teams().setLeader(g, npc.getUniqueId());
+                    }
+                }
+                if (i >= go.size()) {
+                    cancel();
+                    lc.setSelection(s, new LinkedHashSet<>(ids));
+                    LifeCommand.say(s, "Army <white>" + saveId(a[2]) + "</white> is back: <white>" + ids.size() + "</white> soldier(s), selected.");
+                }
+            }
+        }.runTaskTimer(pl, 1L, 1L);
+    }
+
+    private void listSaves(CommandSender s) {
+        File[] fs = savesDir().listFiles((d, n) -> n.endsWith(".yml"));
+        if (fs == null || fs.length == 0) { LifeCommand.say(s, "No saved armies yet. Save one: <white>/npcx army save <name> team=<team></white>"); return; }
+        java.util.Arrays.sort(fs);
+        LifeCommand.say(s, "Saved armies:");
+        for (File f : fs) {
+            YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
+            int n = y.getMapList("soldiers").size();
+            Set<String> teams = new java.util.TreeSet<>();
+            for (Map<?, ?> m : y.getMapList("soldiers")) if (m.get("team") != null) teams.add(String.valueOf(m.get("team")));
+            LifeCommand.say(s, "  <white>" + f.getName().replace(".yml", "") + "</white> - " + n + " soldier(s), team " + String.join("/", teams)
+                    + " <gray>(" + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(y.getLong("saved-at"))) + ")</gray>");
+        }
+    }
+
+    private void deleteSave(CommandSender s, String[] a) {
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army deletesave <name>"); return; }
+        File f = new File(savesDir(), saveId(a[2]) + ".yml");
+        if (!f.exists()) { LifeCommand.err(s, "No saved army called '" + a[2] + "'."); return; }
+        LifeCommand.say(s, f.delete() ? "Deleted saved army <white>" + saveId(a[2]) + "</white>." : "Could not delete it.");
+    }
+
+    private List<String> saveNames() {
+        List<String> out = new ArrayList<>();
+        File[] fs = savesDir().listFiles((d, n) -> n.endsWith(".yml"));
+        if (fs != null) for (File f : fs) out.add(f.getName().replace(".yml", ""));
         return out;
     }
 
@@ -742,7 +962,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -755,6 +975,8 @@ final class ArmyCommand {
                 case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
                 case "names" -> out.addAll(List.of("reload", "refill", "fix"));
+                case "load", "deletesave" -> out.addAll(saveNames());
+                case "save" -> { out.addAll(saveNames()); }
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
                 case "kit" -> out.addAll(List.of("save", "apply", "list", "delete"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));
@@ -764,6 +986,8 @@ final class ArmyCommand {
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("load")) out.addAll(List.of("here", "original", "team=", "army=", "formation=saved", "formation=grid", "formation=circle", "formation=line", "spacing=", "dupes"));
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all")); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
         else if (a.length == 4 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set")) out.addAll(RING_KEYS);
         else if (a.length == 5 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set"))
             out.addAll(ringKey(a[3]).equals("messiness") ? List.of("0", "0.1", "0.2", "0.4", "0.7", "1") : ringKey(a[3]).equals("radius") ? List.of("auto", "4", "6", "8", "12") : List.of("1.5", "2", "3"));

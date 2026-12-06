@@ -65,6 +65,7 @@ public class LifeTrait extends Trait {
         return army && NPCLifePlugin.get().getConfig().getBoolean("combat.army-default", true);
     }
     void setCombatMode(String m) { this.combatMode = m; }
+    String combatMode() { return combatMode; }
 
     /** Re-applies this NPC's kit a few ticks after every spawn/respawn (Citizens doesn't keep the live inventory). */
     private void applyKitLater() {
