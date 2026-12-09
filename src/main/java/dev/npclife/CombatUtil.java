@@ -1046,7 +1046,8 @@ final class CombatUtil {
             int x = (int) Math.floor(l.getX() + d.getX() * s), z = (int) Math.floor(l.getZ() + d.getZ() * s), y = l.getBlockY();
             if (!w.isChunkLoaded(x >> 4, z >> 4)) return true;
             Material feet = w.getBlockAt(x, y, z).getType(), below = w.getBlockAt(x, y - 1, z).getType();
-            if (feet == Material.LAVA || feet == Material.FIRE || feet == Material.SOUL_FIRE || below == Material.LAVA || below == Material.MAGMA_BLOCK) return true;
+            if (feet == Material.LAVA || feet == Material.FIRE || feet == Material.SOUL_FIRE || below == Material.LAVA || below == Material.MAGMA_BLOCK
+                    || Ground.portal(feet) || Ground.portal(below) || Ground.portal(w.getBlockAt(x, y + 1, z).getType())) return true;
             if (s >= 2) {
                 boolean ground = false;
                 for (int i = 1; i <= 5 && !ground; i++) {
@@ -1412,7 +1413,8 @@ final class CombatUtil {
         }
         Block feet = w.getBlockAt(nx, y, nz);
         Material fm = feet.getType();
-        if (fm == Material.LAVA || fm == Material.FIRE || fm == Material.CACTUS || fm == Material.MAGMA_BLOCK || fm == Material.COBWEB || (c.shoreHold && fm == Material.WATER)) { c.strafeDir = -c.strafeDir; return new Vector(0, 0, 0); }
+        if (fm == Material.LAVA || fm == Material.FIRE || fm == Material.CACTUS || fm == Material.MAGMA_BLOCK || fm == Material.COBWEB || (c.shoreHold && fm == Material.WATER)
+                || Ground.portal(fm) || Ground.portal(feet.getRelative(BlockFace.UP).getType()) || Ground.portal(feet.getRelative(BlockFace.DOWN).getType())) { c.strafeDir = -c.strafeDir; return new Vector(0, 0, 0); }
         if (!feet.isPassable()) {
             Block up = feet.getRelative(BlockFace.UP);
             if (up.isPassable() && up.getRelative(BlockFace.UP).isPassable() && c.grounded()) c.hop();

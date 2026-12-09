@@ -65,6 +65,7 @@ final class ArmyCommand {
                 case "leader" -> leader(s, a);
                 case "surround" -> surround(s, a);
                 case "follow" -> follow(s, a);
+                case "wander" -> wander(s, a);
                 case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
                 default -> help(s);
@@ -83,6 +84,7 @@ final class ArmyCommand {
                 "army save <name> [team=<team>|army=<army>|all] | army load <name> [here|original] [team=..] [army=..] [formation=saved|grid|circle|line] [dupes] | army saves | army deletesave <name>   <gray>- keep an army (names, skins, skills, kits) and spawn it back any time</gray>",
                 "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto] | army surround set <setting> <value> | army surround settings | army surround reset   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
                 "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto] | army follow set|settings|reset   <gray>- the army rings round its leader and comes along, no attacking</gray>",
+                "army wander [team=<name>|army=<name>|all] [radius=20] [here] [busy=calm|normal|busy] | army wander stop [team=..|army=..|all]   <gray>- go about their day in an area (still fight enemies)</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
@@ -789,6 +791,73 @@ final class ArmyCommand {
         else LifeCommand.say(s, "<white>" + n + "</white> soldier(s) retreat! <gray>/npcx army retreat stop</gray>");
     }
 
+    /**
+     * army wander [team=|army=|all] [radius=20] [here] [busy=calm|normal|busy] | army wander stop [team=|army=|all]
+     * The soldiers go about their day in an area: strolling, going over to each other, looking around, a jog now and then.
+     * They still fight anyone hostile that turns up, then go back to it.
+     */
+    private void wander(CommandSender s, String[] a) {
+        boolean stop = a.length >= 3 && (a[2].equalsIgnoreCase("stop") || a[2].equalsIgnoreCase("off"));
+        Map<String, String> opt = options(a, 2);
+        List<LifeTrait> picked = pickSoldiers(s, a, opt);
+        List<LifeTrait> soldiers = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        soldiers.removeIf(t -> !t.isArmy());
+        if (soldiers.isEmpty()) { LifeCommand.err(s, "Nobody to " + (stop ? "stop" : "send wandering") + " (select soldiers, or add team=<name> / army=<name> / all)."); return; }
+        if (stop) {
+            int n = 0;
+            for (LifeTrait t : soldiers) {
+                if (!t.isEnabled()) continue;
+                t.setEnabled(false);
+                if (t.getNPC().isSpawned() && t.brain().navigator().isNavigating()) t.brain().navigator().cancelNavigation();
+                n++;
+            }
+            LifeCommand.say(s, "<white>" + n + "</white> soldier(s) stop wandering and stand where they are.");
+            return;
+        }
+        double radius = pl.getConfig().getDouble("wander.radius", 20);
+        try { if (opt.containsKey("radius")) radius = Math.max(3, Math.min(pl.getConfig().getDouble("max-wander-radius", 100), Double.parseDouble(opt.get("radius")))); }
+        catch (NumberFormatException ex) { LifeCommand.err(s, "radius= must be a number."); return; }
+        String busy = opt.getOrDefault("busy", pl.getConfig().getString("wander.busy", "normal")).toLowerCase(Locale.ROOT);
+        double level = switch (busy) { case "calm", "low", "lazy" -> 0.6; case "busy", "high", "lively" -> 1.6; default -> 1.0; };
+        boolean here = Arrays.asList(a).contains("here") && s instanceof Player;
+        pl.surround().release(soldiers);
+        pl.march().release(soldiers);
+        pl.retreat().release(soldiers);
+        // each group wanders round its own middle (or round you with "here")
+        Map<String, double[]> mid = new HashMap<>();
+        Map<String, World> midW = new HashMap<>();
+        for (LifeTrait t : soldiers) {
+            if (!t.getNPC().isSpawned()) continue;
+            Location l = t.getNPC().getEntity().getLocation();
+            String g = t.armyName() != null ? t.armyName() : String.valueOf(t.team());
+            if (midW.containsKey(g) && midW.get(g) != l.getWorld()) continue;
+            midW.putIfAbsent(g, l.getWorld());
+            double[] m = mid.computeIfAbsent(g, k -> new double[4]);
+            m[0] += l.getX(); m[1] += l.getY(); m[2] += l.getZ(); m[3]++;
+        }
+        int n = 0;
+        for (LifeTrait t : soldiers) {
+            if (!t.getNPC().isSpawned()) continue;
+            String g = t.armyName() != null ? t.armyName() : String.valueOf(t.team());
+            Location c;
+            if (here) c = ((Player) s).getLocation();
+            else {
+                double[] m = mid.get(g);
+                c = m == null || m[3] == 0 || midW.get(g) != t.getNPC().getEntity().getWorld() ? t.getNPC().getEntity().getLocation()
+                        : new Location(midW.get(g), m[0] / m[3], m[1] / m[3], m[2] / m[3]);
+            }
+            t.setCenter(c);
+            t.setRadius(radius);
+            t.setGroup(g);                                                       // they drift towards their own people
+            t.applyPersonality(Personality.bustle(rng, level));
+            t.setRadius(radius);
+            t.setEnabled(true);
+            n++;
+        }
+        LifeCommand.say(s, "<white>" + n + "</white> soldier(s) go about their day within <white>" + (int) radius + "</white> blocks of "
+                + (here ? "here" : "where their group is") + " (" + busy + "). They still fight enemies that turn up. <gray>/npcx army wander stop</gray>");
+    }
+
     private void leaveChance(CommandSender s, String[] a) {
         if (a.length < 3) {
             LifeCommand.say(s, "Leave chance: <white>" + pl.getConfig().getDouble("death-leave-chance", 100.0 / 3.0) + "%</white> (a killed NPC leaves the game 1 s after dying).");
@@ -962,7 +1031,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -972,6 +1041,7 @@ final class ArmyCommand {
                 case "leader" -> out.addAll(List.of("set", "clear", "list"));
                 case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
+                case "wander" -> out.addAll(List.of("stop", "team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
                 case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
                 case "names" -> out.addAll(List.of("reload", "refill", "fix"));
@@ -986,6 +1056,7 @@ final class ArmyCommand {
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("wander")) out.addAll(List.of("team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("load")) out.addAll(List.of("here", "original", "team=", "army=", "formation=saved", "formation=grid", "formation=circle", "formation=line", "spacing=", "dupes"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all")); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
         else if (a.length == 4 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set")) out.addAll(RING_KEYS);

@@ -228,6 +228,7 @@ final class Brain {
         foodTick(e);
         freezeTick(e);
         floatGuard(e);
+        portalGuard(e);
         if (nav().isNavigating()) { lastNavAt = now; Location g = nav().getTargetAsLocation(); if (g != null) lastNavGoal = g; }
         if (e instanceof Player pe) {
             Entity tg = combat.target;
@@ -677,6 +678,7 @@ final class Brain {
             if (!ft.isSolid() || BAD.contains(ft) || Tag.FENCES.isTagged(ft) || Tag.WALLS.isTagged(ft) || Tag.FENCE_GATES.isTagged(ft) || Tag.TRAPDOORS.isTagged(ft)) continue;
             if (!feet.isPassable() || feet.isLiquid() || BAD.contains(feet.getType())) continue;
             if (!head.isPassable() || head.isLiquid()) continue;
+            if (Ground.nearPortal(w, bx, y, bz, 2)) return null;                 // never wander next to a portal
             return new Location(w, bx + 0.5, y, bz + 0.5);
         }
         return null;
@@ -1084,6 +1086,44 @@ final class Brain {
         if (nav().isNavigating() && h > 2.5) nav().cancelNavigation();       // a navigation stuck pulling it up: drop it, it re-paths
         floatStops++;
         combat.log("FLOAT stopped: rising " + Combat.fmt(h) + " blocks above the ground with nothing launching it");
+    }
+
+    private long portalCheckAt, portalLogAt;
+
+    /**
+     * Never walks into a portal (nether, end, end gateway): checks the blocks it is about to step into. If one is a portal,
+     * the current path is dropped (and its destination remembered as bad), and it steps back.
+     */
+    private void portalGuard(Entity e) {
+        if (now < portalCheckAt) return;
+        Vector v = e.getVelocity().setY(0);
+        boolean moving = v.lengthSquared() > 0.0004 || nav().isNavigating();
+        portalCheckAt = now + (moving ? 1 : 10);
+        Location l = e.getLocation();
+        World w = l.getWorld();
+        Vector dir = v.lengthSquared() > 0.0004 ? v.clone().normalize() : null;
+        if (dir == null && nav().isNavigating()) {
+            Location g = nav().getTargetAsLocation();
+            if (g != null && g.getWorld() == w) { dir = g.toVector().subtract(l.toVector()).setY(0); dir = dir.lengthSquared() > 0.01 ? dir.normalize() : null; }
+        }
+        boolean danger = false;
+        double[] steps = dir == null ? new double[]{0} : new double[]{0, 0.6, 1.2, 1.8};
+        for (double st : steps) {
+            double x = l.getX() + (dir == null ? 0 : dir.getX() * st), z = l.getZ() + (dir == null ? 0 : dir.getZ() * st);
+            int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+            if (!w.isChunkLoaded(bx >> 4, bz >> 4)) continue;
+            for (int dy = -1; dy <= 1; dy++)
+                if (Ground.portal(w.getBlockAt(bx, l.getBlockY() + dy, bz).getType())) { danger = true; break; }
+            if (danger) break;
+        }
+        if (!danger) return;
+        if (nav().isNavigating()) { markBad(nav().getTargetAsLocation()); nav().cancelNavigation(); }
+        Active m = slots.get(Channel.MOVE);
+        if (m != null) finish(m, true);
+        Vector back = dir != null ? dir.clone().multiply(-0.25) : new Vector(0, 0, 0);
+        Vector cur = e.getVelocity();
+        e.setVelocity(new Vector(back.getX(), Math.min(cur.getY(), 0.0), back.getZ()));
+        if (now >= portalLogAt) { portalLogAt = now + 40; combat.log("PORTAL ahead - stopped and stepped back"); }
     }
 
     /** Distance from the feet down to the first block it could stand on (max = limit). */

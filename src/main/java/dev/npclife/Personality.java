@@ -84,5 +84,45 @@ final class Personality {
         return p;
     }
 
+    /** "Getting on with their day": strolling about, going over to each other, looking around, a short jog now and then. level 0.5-2. */
+    static Personality bustle(Random r, double level) {
+        Personality p = base("bustle");
+        set(p, ActionType.WALK, 55 * level, 3, 12, 8, 25, r);
+        set(p, ActionType.APPROACH, 22 * level, 15, 45, 6, 14, r);
+        set(p, ActionType.LOOK_AROUND, 50, 3, 9, 1, 3, r);
+        set(p, ActionType.WATCH, 35, 4, 12, 2, 6, r);
+        set(p, ActionType.TURN_AROUND, 6, 15, 40, 1, 2, r);
+        set(p, ActionType.IDLE, 30 / Math.max(0.5, level), 4, 12, 3, 10, r);
+        set(p, ActionType.JUMP, 5, 10, 30, 0.5, 1.5, r);
+        set(p, ActionType.SPRINT, 7 * level, 15, 45, 2, 5, r);
+        set(p, ActionType.SNEAK, 3, 30, 90, 1, 3, r);
+        set(p, ActionType.SNEAK_SPAM, 0, 60, 120, 1, 2, r);
+        p.cfg(ActionType.SNEAK_SPAM).enabled = false;
+        set(p, ActionType.INTERACT, 4, 40, 120, 3, 6, r);
+        set(p, ActionType.SWAP_ITEM, 10, 15, 40, 0, 0, r);
+        set(p, ActionType.SWING, 5, 20, 60, 0, 0, r);
+        set(p, ActionType.GREET, 8, 20, 60, 1.5, 3.5, r);
+        set(p, ActionType.BROWSE, 15, 20, 60, 8, 22, r);
+        set(p, ActionType.FLEE, 0, 6, 20, 5, 12, r);
+        p.cfg(ActionType.FLEE).enabled = false;                               // soldiers don't run from people
+        p.thinkMin = 0.6 + r.nextDouble() * 0.6;
+        p.thinkMax = p.thinkMin + 1 + r.nextDouble();
+        p.walkMin = 3 + r.nextDouble() * 3;
+        p.walkMax = p.walkMin + 7 + r.nextDouble() * 12;
+        p.npcAffinity = 0.6 + r.nextDouble() * 0.35;                          // mostly hangs around its own group
+        p.speedMod = 0.9 + r.nextDouble() * 0.2;
+        p.lookSpeed = 8 + r.nextDouble() * 6;
+        p.awareness = 10 + r.nextDouble() * 6;
+        return p;
+    }
+
+    private static void set(Personality p, ActionType t, double prob, double cdMin, double cdMax, double durMin, double durMax, Random r) {
+        ActionConfig c = p.cfg(t);
+        double k = 0.8 + r.nextDouble() * 0.45;                                // nobody is exactly the same
+        c.enabled = prob > 0;
+        c.probability = clamp(prob * (0.7 + r.nextDouble() * 0.6), 0, 95);
+        c.cdMin = cdMin * k; c.cdMax = cdMax * k; c.durMin = durMin * k; c.durMax = durMax * k;
+    }
+
     static double clamp(double v, double lo, double hi) { return Math.max(lo, Math.min(hi, v)); }
 }

@@ -96,6 +96,13 @@ follow:
   eat-gap-min-seconds: 6
   eat-gap-max-seconds: 20
 
+# ---- wander (/npcx army wander) - soldiers going about their day ----
+wander:
+  radius: 20                 # how far from their group's middle they roam (radius= overrides)
+  busy: normal               # calm | normal | busy (busy= overrides)
+
+npcs-use-portals: false      # NPCs never walk into portals; this also cancels any portal trip if one gets pushed in
+
 # ---- retreat (/npcx army retreat) ----
 retreat:
   distance: 40               # how far they run (distance= overrides)

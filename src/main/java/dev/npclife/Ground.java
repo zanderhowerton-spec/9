@@ -7,6 +7,18 @@ import org.bukkit.block.Block;
 
 /** Finds a standable spot (solid floor, two free blocks above) in a column. */
 final class Ground {
+    /** Nether portal, end portal, end gateway. */
+    static boolean portal(Material m) { return m == Material.NETHER_PORTAL || m == Material.END_PORTAL || m == Material.END_GATEWAY; }
+
+    /** Any portal block within r blocks sideways (and from 1 below to 2 above). */
+    static boolean nearPortal(World w, int x, int y, int z, int r) {
+        for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+            if (!w.isChunkLoaded((x + dx) >> 4, (z + dz) >> 4)) continue;
+            for (int dy = -1; dy <= 2; dy++) if (portal(w.getBlockAt(x + dx, y + dy, z + dz).getType())) return true;
+        }
+        return false;
+    }
+
     static Location standable(World w, double x, double z, int y0) {
         int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
         if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return null;
@@ -16,6 +28,7 @@ final class Ground {
             if (y < w.getMinHeight() + 1 || y > w.getMaxHeight() - 3) continue;
             Block floor = w.getBlockAt(bx, y - 1, bz), feet = w.getBlockAt(bx, y, bz), head = w.getBlockAt(bx, y + 1, bz);
             if (!floor.getType().isSolid() || !feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
+            if (nearPortal(w, bx, y, bz, 2)) return null;                       // never send anyone next to a portal
             return new Location(w, bx + 0.5, y, bz + 0.5);
         }
         return null;

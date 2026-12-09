@@ -82,6 +82,30 @@ final class CombatListener implements Listener {
         if (c != null && !e.isCancelled()) c.onTotem();
     }
 
+    /** NPCs never travel through portals (in case one is pushed in): the teleport is cancelled. */
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerPortal(org.bukkit.event.player.PlayerPortalEvent e) {
+        if (isLifeNpc(e.getPlayer()) && !NPCLifePlugin.get().getConfig().getBoolean("npcs-use-portals", false)) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onEntityPortal(org.bukkit.event.entity.EntityPortalEvent e) {
+        if (isLifeNpc(e.getEntity()) && !NPCLifePlugin.get().getConfig().getBoolean("npcs-use-portals", false)) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPortalTeleport(org.bukkit.event.player.PlayerTeleportEvent e) {
+        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause c = e.getCause();
+        if ((c == org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.NETHER_PORTAL || c == org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.END_PORTAL
+                || c == org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.END_GATEWAY)
+                && isLifeNpc(e.getPlayer()) && !NPCLifePlugin.get().getConfig().getBoolean("npcs-use-portals", false)) e.setCancelled(true);
+    }
+
+    private static boolean isLifeNpc(Entity en) {
+        net.citizensnpcs.api.npc.NPC n = net.citizensnpcs.api.CitizensAPI.getNPCRegistry().getNPC(en);
+        return n != null && n.hasTrait(LifeTrait.class);
+    }
+
     @EventHandler
     public void onProjectileHit(ProjectileHitEvent e) {
         Projectile pr = e.getEntity();
