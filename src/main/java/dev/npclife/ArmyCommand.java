@@ -5,6 +5,9 @@ import net.citizensnpcs.api.npc.NPC;
 import net.citizensnpcs.trait.SkinTrait;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.CommandSender;
@@ -80,6 +83,9 @@ final class ArmyCommand {
                 "army spawn <1-100> <team> [army=name] [kit=name|a:60,b:40] [mix=20/50/30] [style=random|aggressive|...] [formation=grid|circle|line] [spacing=2] [skin=true|false]",
                 "army select [army-or-team name] | army select near <radius> [name] [count=<n>]   <gray>- no name = EVERY army NPC, however many batches you spawned</gray>",
                 "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
+                "army kit armormix <kit> iron:1-2 [netherite:0-1] | off   <gray>- random armor pieces swapped to another material each time it's put on</gray>",
+                "army kit load <kit> [player] [mixed] | kit load undo   <gray>- put a kit into your (or a player's) inventory</gray>",
+                "army kit shulker <kit> [player] [color] [copies=n] [mixed]   <gray>- the kit packed into shulker boxes</gray>",
                 "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
                 "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill|fix]   <gray>- names + skins of real accounts with real (non-default) skins; fix renames soldiers that have a default skin</gray>",
                 "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
@@ -990,7 +996,11 @@ final class ArmyCommand {
         KitManager km = pl.kits();
         String sub = a[2].toLowerCase(Locale.ROOT);
         switch (sub) {
-            case "list" -> LifeCommand.say(s, "Kits: <white>" + (km.names().isEmpty() ? "none" : String.join(", ", km.names())));
+            case "list" -> {
+                if (km.names().isEmpty()) { LifeCommand.say(s, "Kits: <white>none</white>"); return; }
+                LifeCommand.say(s, "Kits:");
+                for (String n : km.names()) { Kit k = km.get(n); LifeCommand.say(s, "  <white>" + n + "</white>" + (k.armorMix != null ? " <gray>(armor mix: " + k.armorMix + ")</gray>" : "")); }
+            }
             case "save" -> {
                 if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only: the kit is copied from your inventory."); return; }
                 if (a.length < 4) { LifeCommand.err(s, "/npcx army kit save <name>"); return; }
@@ -1014,9 +1024,92 @@ final class ArmyCommand {
                 }
                 LifeCommand.say(s, "Applied kit to <white>" + n + "</white> NPC(s). It is re-applied whenever they respawn.");
             }
-            default -> LifeCommand.err(s, "/npcx army kit save|apply|list|delete");
+            case "armormix", "mix" -> {
+                if (a.length < 5) { LifeCommand.err(s, "/npcx army kit armormix <kit> <material:count ...> | off      e.g. iron:1  or  iron:1-2 netherite:0-1"); return; }
+                Kit k = km.get(a[3]);
+                if (k == null) { LifeCommand.err(s, "No such kit."); return; }
+                if (a[4].equalsIgnoreCase("off") || a[4].equalsIgnoreCase("none")) {
+                    km.setArmorMix(a[3], null);
+                    LifeCommand.say(s, "Kit <white>" + a[3].toLowerCase(Locale.ROOT) + "</white>: armor exactly as saved.");
+                    return;
+                }
+                String spec = String.join(",", Arrays.copyOfRange(a, 4, a.length)).replace(",,", ",");
+                String bad = KitManager.checkMix(spec);
+                if (bad != null) { LifeCommand.err(s, "Armor mix: " + bad); return; }
+                km.setArmorMix(a[3], spec.toLowerCase(Locale.ROOT));
+                LifeCommand.say(s, "Kit <white>" + a[3].toLowerCase(Locale.ROOT) + "</white>: each time it's put on, <white>" + spec.toLowerCase(Locale.ROOT)
+                        + "</white> random armor piece(s) are swapped to that material (enchants kept). Re-apply it to soldiers that have it: <white>/npcx army kit apply " + a[3].toLowerCase(Locale.ROOT) + " <team></white>");
+            }
+            case "load", "give" -> {
+                if (a.length >= 4 && a[3].equalsIgnoreCase("undo")) {
+                    if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only."); return; }
+                    ItemStack[] back = kitBackups.remove(p.getUniqueId());
+                    if (back == null) { LifeCommand.err(s, "Nothing to undo."); return; }
+                    p.getInventory().setContents(back);
+                    LifeCommand.say(s, "Your inventory is back to how it was.");
+                    return;
+                }
+                if (a.length < 4) { LifeCommand.err(s, "/npcx army kit load <kit> [player] [mixed]   |   kit load undo"); return; }
+                Kit k = km.get(a[3]);
+                if (k == null) { LifeCommand.err(s, "No such kit."); return; }
+                Player to = a.length > 4 && !a[4].equalsIgnoreCase("mixed") ? Bukkit.getPlayerExact(a[4]) : s instanceof Player p ? p : null;
+                if (to == null) { LifeCommand.err(s, a.length > 4 ? "No player '" + a[4] + "' online." : "Players only - or name a player."); return; }
+                boolean mixed = Arrays.asList(a).contains("mixed");
+                PlayerInventory inv = to.getInventory();
+                kitBackups.put(to.getUniqueId(), Arrays.stream(inv.getContents()).map(it -> it == null ? null : it.clone()).toArray(ItemStack[]::new));
+                inv.clear();
+                inv.setStorageContents(KitManager.copy(k.storage));
+                inv.setArmorContents(mixed ? KitManager.rollArmor(k) : KitManager.copy(k.armor));
+                inv.setItemInOffHand(k.offhand == null ? new ItemStack(Material.AIR) : k.offhand.clone());
+                LifeCommand.say(s, "Loaded kit <white>" + a[3].toLowerCase(Locale.ROOT) + "</white> into " + (to == s ? "your" : to.getName() + "'s") + " inventory"
+                        + (mixed ? " (armor mix rolled)" : "") + ". The old inventory is kept: <white>/npcx army kit load undo</white>" + (to == s ? "" : " (run by " + to.getName() + ")"));
+            }
+            case "shulker", "shulkers", "box" -> {
+                if (a.length < 4) { LifeCommand.err(s, "/npcx army kit shulker <kit> [player] [color] [copies=1] [mixed]"); return; }
+                Kit k = km.get(a[3]);
+                if (k == null) { LifeCommand.err(s, "No such kit."); return; }
+                Player to = s instanceof Player p ? p : null;
+                Material box = Material.SHULKER_BOX;
+                int copies = 1;
+                boolean mixed = false;
+                for (int i = 4; i < a.length; i++) {
+                    String x = a[i].toLowerCase(Locale.ROOT);
+                    if (x.startsWith("copies=")) { try { copies = Math.max(1, Math.min(27, Integer.parseInt(x.substring(7)))); } catch (NumberFormatException ex) { /* 1 */ } }
+                    else if (x.equals("mixed")) mixed = true;
+                    else if (Material.matchMaterial(x + "_shulker_box") != null) box = Material.matchMaterial(x + "_shulker_box");
+                    else if (Bukkit.getPlayerExact(a[i]) != null) to = Bukkit.getPlayerExact(a[i]);
+                    else { LifeCommand.err(s, "'" + a[i] + "' isn't an online player, a color, copies=<n> or mixed."); return; }
+                }
+                if (to == null) { LifeCommand.err(s, "Players only - or name a player."); return; }
+                int boxes = 0, dropped = 0;
+                for (int c = 0; c < copies; c++) {
+                    List<ItemStack> items = new ArrayList<>();
+                    for (ItemStack it : (mixed ? KitManager.rollArmor(k) : k.armor)) if (it != null && !it.getType().isAir()) items.add(it.clone());
+                    if (k.offhand != null && !k.offhand.getType().isAir()) items.add(k.offhand.clone());
+                    for (ItemStack it : k.storage) if (it != null && !it.getType().isAir()) items.add(it.clone());
+                    int parts = Math.max(1, (int) Math.ceil(items.size() / 27.0));
+                    for (int b = 0; b < parts; b++) {
+                        ItemStack sb = new ItemStack(box);
+                        org.bukkit.inventory.meta.BlockStateMeta meta = (org.bukkit.inventory.meta.BlockStateMeta) sb.getItemMeta();
+                        org.bukkit.block.ShulkerBox state = (org.bukkit.block.ShulkerBox) meta.getBlockState();
+                        List<ItemStack> chunk = items.subList(b * 27, Math.min(items.size(), (b + 1) * 27));
+                        state.getInventory().setContents(chunk.toArray(new ItemStack[0]));
+                        meta.setBlockState(state);
+                        meta.displayName(net.kyori.adventure.text.Component.text(a[3].toLowerCase(Locale.ROOT) + " kit" + (parts > 1 ? " (" + (b + 1) + "/" + parts + ")" : "")
+                                + (copies > 1 ? " #" + (c + 1) : "")).decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
+                        sb.setItemMeta(meta);
+                        for (ItemStack left : to.getInventory().addItem(sb).values()) { to.getWorld().dropItemNaturally(to.getLocation(), left); dropped++; }
+                        boxes++;
+                    }
+                }
+                LifeCommand.say(s, "Gave " + (to == s ? "you" : to.getName()) + " <white>" + boxes + "</white> shulker box(es) with kit <white>" + a[3].toLowerCase(Locale.ROOT) + "</white>"
+                        + (dropped > 0 ? " (" + dropped + " dropped at their feet - inventory full)" : "") + ".");
+            }
+            default -> LifeCommand.err(s, "/npcx army kit save|apply|list|delete|armormix|load|shulker");
         }
     }
+
+    private final Map<java.util.UUID, ItemStack[]> kitBackups = new HashMap<>();
 
     // ------------------------------------------------------------------ skill / style (used by the combat stages)
     private void skill(CommandSender s, String[] a) {
@@ -1164,13 +1257,20 @@ final class ArmyCommand {
                 case "load", "deletesave" -> out.addAll(saveNames());
                 case "save" -> { out.addAll(saveNames()); }
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
-                case "kit" -> out.addAll(List.of("save", "apply", "list", "delete"));
+                case "kit" -> out.addAll(List.of("save", "apply", "list", "delete", "armormix", "load", "shulker"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));
                 case "vulnerable" -> out.addAll(List.of("on", "off"));
                 case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); if (a[1].equalsIgnoreCase("remove")) out.add("all"); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
                 default -> { }
             }
-        } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
+        } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) { out.addAll(pl.kits().names()); if (a[2].equalsIgnoreCase("load")) out.add("undo"); }
+        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && (a[2].equalsIgnoreCase("armormix") || a[2].equalsIgnoreCase("mix")))
+            out.addAll(List.of("off", "iron:1", "iron:1-2", "diamond:1", "netherite:0-1", "chainmail:1", "golden:1", "leather:1"));
+        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && (a[2].equalsIgnoreCase("load") || a[2].equalsIgnoreCase("give"))) { out.add("mixed"); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
+        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && a[2].toLowerCase(Locale.ROOT).startsWith("shulker")) {
+            out.addAll(List.of("copies=", "mixed", "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"));
+            for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName());
+        }
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
         else if (a.length >= 4 && (a[1].equalsIgnoreCase("tp") || a[1].equalsIgnoreCase("teleport"))) {
             out.addAll(List.of("all", "near=", "count=", "formation=keep", "formation=grid", "formation=circle", "formation=line", "spacing="));
