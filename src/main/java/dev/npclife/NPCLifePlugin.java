@@ -59,6 +59,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
             for (String k : new String[]{"spacing-min", "spacing-max", "min-radius", "max-radius", "min-distance", "ring-gap"}) getConfig().set(sec + "." + k, null);
             migrated = true;
         }
+        if (getConfig().getInt("names-pool-target", 1000) == 300) { getConfig().set("names-pool-target", 1000); migrated = true; }   // 0.9.16: a bigger pool
         if (migrated) { saveConfig(); getLogger().info("Updated the surround/follow ring settings to the new tighter defaults."); }
         if (getServer().getPluginManager().getPlugin("Citizens") == null) {
             getLogger().severe("Citizens is not installed - disabling.");

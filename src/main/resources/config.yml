@@ -61,6 +61,7 @@ combat:
   ping-ms: 20                # simulated ping: the NPC's swings and reactions arrive this much later on average (0 = none)
   potion-throw-volume: 0.2   # NPC splash-potion throw sound (vanilla is 0.5)
   potion-break-volume: 1.6   # extra glass-break sound when an NPC's potion lands (0 = only vanilla's)
+  no-deaggro: false          # true = NPCs never back off to heal or give up a chase (per army: /npcx army nodeaggro on)
   unweb-water-chance: 0.4    # opponent stuck in a web (can't be hit through it): chance to water it instead of breaking the bottom web
   retreat-calm-view: 8       # for a while after a retreat, NPCs only fight enemies this close
   simulate-natural-regen: true   # if the server doesn't regenerate NPCs naturally, apply vanilla's hunger/saturation regen rules
@@ -136,7 +137,7 @@ march-teleport-stragglers: true   # an NPC stuck for ~5 s and far from its slot 
 
 # ---- soldier names ----
 verify-names-online: true   # check names against Mojang so soldiers get names (and skins) of REAL Minecraft accounts
-names-pool-target: 300      # how many checked real-account names to keep ready (cached with their skins in verified-skins.txt)
+names-pool-target: 1000     # how many checked real-account names to keep ready (cached with their skins in verified-skins.txt)
 skin-check-ticks: 15        # one skin check (Mojang session server) every this many ticks - accounts with a default skin are skipped
 auto-fix-soldier-names: true   # every 30 s, up to 4 idle soldiers whose name turned out to have a default skin / no account get a real one
 default-skin-hashes: []     # extra skin texture hashes to treat as "default" (the end of the textures.minecraft.net URL)

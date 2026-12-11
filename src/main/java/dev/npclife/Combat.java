@@ -233,9 +233,10 @@ final class Combat {
             double safe = prof.has(0.7) && util.nextHealIsSplash() ? 4.2 : cfg("heal-safe-distance", 6.5);
             boolean safeNow = dist >= safe || disabled || trapped || tHealing;
             if (!safeNow && prof.has(0.7) && !util.canGap() && now >= nextAttack && dist < 3.4 && frac > 0.2) { sprintResetFirst = true; next = State.ENGAGE; }
+            else if (t.noDeaggro()) next = safeNow || util.nextHealIsSplash() || frac < 0.2 ? State.HEAL : State.ENGAGE;   // no backing off: heals right there, or keeps fighting
             else next = (safeNow || rng.nextDouble() < prof.mistake * 0.5) ? State.HEAL : State.RETREAT;   // beginners sometimes panic-eat in melee
         }   // beginners sometimes panic-eat in melee   // create space first
-        else if (now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil))
+        else if (!t.noDeaggro() && now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil))
             next = State.RETREAT;
         else if (shoreHold && dist < 30) next = State.HOLD;
         else if (airGuard && tHigh) next = State.HOLD;
@@ -265,7 +266,7 @@ final class Combat {
 
     /** The target is away from melee range: chase, hold position, or give up - differently for every NPC. */
     private State farDecision(double dist, double frac) {
-        if (now < alertUntil) return State.PURSUE;                         // the whole team was called to arms: nobody gives up yet
+        if (now < alertUntil || t.noDeaggro()) return State.PURSUE;        // called to arms / never de-aggros: nobody gives up
         if (now < decisionUntil && (state == State.PURSUE || state == State.HOLD)) return state;
         if (dist > prof.chaseLimit * 1.15 || (!visible && now - lastSeenTarget > prof.patienceTicks)) { giveUp(); return State.IDLE; }
         double chase = prof.aggression * 0.5 + confidence * 0.3 + (frac > 0.6 ? 0.1 : 0) + util.alliesNear() * 0.05
@@ -290,7 +291,7 @@ final class Combat {
         if (target instanceof Player pl && !isNpc(pl) && !pl.isOnline()) { dropTarget(); return; }
         if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target); }
         if (visible) { lastSeenTarget = now; lastKnown = target.getLocation().clone(); }
-        if ((dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil
+        if (!t.noDeaggro() && (dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil
                 && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100) giveUp();   // never drop a fight it just disengaged from
     }
 
@@ -983,7 +984,10 @@ final class Combat {
                 if (cornered) { fwd = 0.25; side = strafeDir * 0.8; }                       // right on top of us: trade, don't hand out free hits
                 else { fwd = -1; side = strafeDir * 0.25; sprint = !shieldUp; faceAway = true; }   // turn and RUN to make space (backpedalling is slow)
             }
-            case HEAL -> { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; faceAway = dist < 7; }   // eating: walks away facing away
+            case HEAL -> {
+                if (t.noDeaggro()) { fwd = 0; side = strafeDir * 0.35; }          // heals on the spot, still facing the enemy
+                else { fwd = dist < 7 ? -0.6 : 0; side = strafeDir * 0.2; faceAway = dist < 7; }   // eating: walks away facing away
+            }
             case HOLD -> {
                 if (guard) { fwd = dist < 5.5 ? -0.9 : dist > 9.5 ? 0.5 : 0; side = strafeDir * 0.25; faceAway = dist < 5.5; }   // keeps clear of the spot under the flyer
                 else if (shoreHold) { fwd = dist > 2.8 ? 0.6 : 0; side = strafeDir * 0.4; }      // fights from the shore

@@ -45,7 +45,19 @@ final class NameManager {
     record Pick(String name, boolean real, String skinValue, String skinSignature) {
         boolean hasSkin() { return skinValue != null && skinSignature != null; }
     }
-    private record Skin(String name, String value, String signature) { }
+    private record Skin(String name, String value, String signature) {
+        String hash() { return skinHash(value); }
+    }
+
+    /** The texture id of a skin (end of its textures.minecraft.net URL), or null. Two accounts can upload the exact same skin. */
+    static String skinHash(String b64) {
+        if (b64 == null) return null;
+        try {
+            JsonObject tex = JsonParser.parseString(new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8)).getAsJsonObject();
+            String url = tex.getAsJsonObject("textures").getAsJsonObject("SKIN").get("url").getAsString();
+            return url.substring(url.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        } catch (Exception ex) { return null; }
+    }
     private record Profile(String name, String id) { }
 
     private static final Pattern VALID = Pattern.compile("^[A-Za-z0-9_]{3,16}$");
@@ -71,6 +83,10 @@ final class NameManager {
 
     private final NPCLifePlugin plugin;
     private final List<String> fileNames = new ArrayList<>();         // names.txt (not checked yet)
+    private final List<String> seedNames = Collections.synchronizedList(new ArrayList<>());   // real Java usernames shipped with the plugin
+    private int seedIdx;
+    private final Set<String> skinHashes = ConcurrentHashMap.newKeySet();   // every verified skin is a different skin
+    private volatile int dupSkipped;
     private final List<String> recheck = Collections.synchronizedList(new ArrayList<>());   // names to check (old cache, soldiers already in the world)
     private final List<Skin> verified = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, Skin> byName = new ConcurrentHashMap<>();
@@ -92,6 +108,18 @@ final class NameManager {
 
     void load() {
         fileNames.clear();
+        seedNames.clear();
+        skinHashes.clear();
+        seedIdx = 0;
+        try (java.io.InputStream in = plugin.getResource("seed-names.txt")) {
+            if (in != null) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                    String n = line.trim();
+                    if (VALID.matcher(n).matches()) seedNames.add(n);
+                }
+                Collections.shuffle(seedNames, rng);
+            }
+        } catch (IOException ex) { plugin.getLogger().warning("Could not read the built-in name list: " + ex); }
         verified.clear();
         byName.clear();
         recheck.clear();
@@ -111,6 +139,8 @@ final class NameManager {
                     String[] p = line.split("\t");
                     if (p.length != 3 || !VALID.matcher(p[0]).matches()) continue;
                     Skin sk = new Skin(p[0], p[1], p[2]);
+                    String hh = sk.hash();
+                    if (hh != null && !skinHashes.add(hh)) continue;            // same skin as one we already have
                     if (byName.putIfAbsent(p[0].toLowerCase(Locale.ROOT), sk) == null) { verified.add(sk); checked.add(p[0].toLowerCase(Locale.ROOT)); }
                 }
             if (oldFile().exists())                                            // names from older versions: re-check them for a real skin
@@ -131,6 +161,9 @@ final class NameManager {
     void stop() { if (task != null) task.cancel(); if (skinTask != null) skinTask.cancel(); if (fixTask != null) fixTask.cancel(); }
 
     int fileCount() { return fileNames.size(); }
+    int seedCount() { return seedNames.size(); }
+    int seedLeft() { return Math.max(0, seedNames.size() - seedIdx); }
+    int dupSkipped() { return dupSkipped; }
     int verifiedCount() { return verified.size(); }
     int pendingCount() { return pending.size() + recheck.size(); }
     int defaultSkipped() { return defaultSkipped; }
@@ -155,16 +188,25 @@ final class NameManager {
         List<Skin> real;
         synchronized (verified) { real = new ArrayList<>(verified); }
         Collections.shuffle(real, rng);
+        Set<String> worn = skinsInUse();                                        // no two soldiers in the world wear the same skin
         List<Pick> out = new ArrayList<>();
+        List<Skin> spare = new ArrayList<>();
         for (Skin sk : real) {
-            if (out.size() >= count) break;
-            if (used.add(sk.name().toLowerCase(Locale.ROOT))) out.add(new Pick(sk.name(), true, sk.value(), sk.signature()));
+            String hh = sk.hash();
+            if (hh != null && worn.contains(hh)) continue;
+            if (out.size() < count && used.add(sk.name().toLowerCase(Locale.ROOT))) { out.add(new Pick(sk.name(), true, sk.value(), sk.signature())); if (hh != null) worn.add(hh); }
+            else if (!used.contains(sk.name().toLowerCase(Locale.ROOT))) spare.add(sk);
         }
         int guard = 0;
         while (fillWithGenerated && out.size() < count && guard++ < 20000) {      // pool too small: generated names fill the rest,
-            String g = candidate();                                                // wearing a real player's skin (never a default one) when we have any
+            String g = candidate();                                                // wearing an unused real skin when there is one left
             if (!used.add(g.toLowerCase(Locale.ROOT))) continue;
-            Skin borrow = real.isEmpty() ? null : real.get(rng.nextInt(real.size()));
+            Skin borrow = null;
+            while (!spare.isEmpty() && borrow == null) {
+                Skin c = spare.remove(spare.size() - 1);
+                String hh = c.hash();
+                if (hh == null || worn.add(hh)) borrow = c;
+            }
             out.add(new Pick(g, false, borrow == null ? null : borrow.value(), borrow == null ? null : borrow.signature()));
         }
         Collections.shuffle(out, rng);
@@ -175,7 +217,7 @@ final class NameManager {
     void requestRefill() { backoffUntil = 0; skinBackoffUntil = 0; }
 
     private void refillStep() {
-        int target = plugin.getConfig().getInt("names-pool-target", 300);
+        int target = plugin.getConfig().getInt("names-pool-target", 1000);
         if (busy || System.currentTimeMillis() < backoffUntil || !plugin.getConfig().getBoolean("verify-names-online", true)) return;
         if (recheck.isEmpty() && (verified.size() >= target || pending.size() >= 20)) return;
         busy = true;
@@ -192,6 +234,12 @@ final class NameManager {
                 synchronized (fileNames) {
                     for (String n : fileNames) {
                         if (batch.size() >= 10) break;
+                        if (!checked.contains(n.toLowerCase(Locale.ROOT)) && !batch.contains(n)) batch.add(n);
+                    }
+                }
+                synchronized (seedNames) {                                       // real usernames first: almost all of them still exist
+                    while (batch.size() < 10 && seedIdx < seedNames.size()) {
+                        String n = seedNames.get(seedIdx++);
                         if (!checked.contains(n.toLowerCase(Locale.ROOT)) && !batch.contains(n)) batch.add(n);
                     }
                 }
@@ -250,6 +298,8 @@ final class NameManager {
                 return;
             }
             Skin sk = new Skin(name, value, sig);
+            String hh = sk.hash();
+            if (hh != null && !skinHashes.add(hh)) { rejected.add(l); dupSkipped++; return; }   // someone else already wears this exact skin
             if (byName.putIfAbsent(l, sk) == null) {
                 verified.add(sk);
                 Files.writeString(skinFile().toPath(), name + "\t" + value + "\t" + sig + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
@@ -298,8 +348,57 @@ final class NameManager {
         return null;
     }
 
+    /** Texture ids of the skins every NPC in the world is wearing right now. */
+    private static Set<String> skinsInUse() {
+        Set<String> out = new HashSet<>();
+        try {
+            for (net.citizensnpcs.api.npc.NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) {
+                if (!n.hasTrait(net.citizensnpcs.trait.SkinTrait.class)) continue;
+                String hh = skinHash(n.getOrAddTrait(net.citizensnpcs.trait.SkinTrait.class).getTexture());
+                if (hh != null) out.add(hh);
+            }
+        } catch (Throwable ex) { /* fine: just less strict */ }
+        return out;
+    }
+
+    // building blocks seen in real Java usernames: lowercase words, joined words, digit tails, underscores, "MC"/"YT"/"TTV" tags
+    private static final String[] LOWER = {"toast", "pickle", "noodle", "waffle", "potato", "mango", "peach", "cookie", "taco", "bean", "frog", "duck",
+            "goose", "otter", "panda", "bunny", "kitty", "sloth", "llama", "bread", "cheese", "salty", "sleepy", "spicy", "soggy", "fluffy", "tiny", "big",
+            "lil", "its", "not", "the", "just", "only", "real", "itz", "xo", "zz", "ok", "yeah", "nope", "mr", "ms", "sir", "lord", "captain", "dj"};
+    private static final String[] TAG = {"MC", "YT", "TTV", "PvP", "Gaming", "Plays", "HD", "LOL", "XD", "TV", "Live", "OG", "GG", "x", "xd"};
+
     /** A username in the styles real players use. */
     private String candidate() {
+        if (rng.nextInt(3) == 0) {
+            String s;
+            switch (rng.nextInt(9)) {
+                case 0 -> s = LOWER[rng.nextInt(LOWER.length)] + LOWER[rng.nextInt(LOWER.length)] + (rng.nextBoolean() ? "" : String.valueOf(rng.nextInt(1000)));
+                case 1 -> s = FIRST[rng.nextInt(FIRST.length)].toLowerCase(Locale.ROOT) + (rng.nextInt(9000) + 1000);
+                case 2 -> s = FIRST[rng.nextInt(FIRST.length)] + "_" + NOUN[rng.nextInt(NOUN.length)];
+                case 3 -> s = WORD[rng.nextInt(WORD.length)] + NOUN[rng.nextInt(NOUN.length)] + TAG[rng.nextInt(TAG.length)];
+                case 4 -> s = "_" + LOWER[rng.nextInt(LOWER.length)] + NOUN[rng.nextInt(NOUN.length)].toLowerCase(Locale.ROOT) + "_";
+                case 5 -> s = leet(WORD[rng.nextInt(WORD.length)] + NOUN[rng.nextInt(NOUN.length)]);
+                case 6 -> s = FIRST[rng.nextInt(FIRST.length)] + (char) ('A' + rng.nextInt(26)) + (rng.nextInt(90) + 10);
+                case 7 -> s = "i" + WORD[rng.nextInt(WORD.length)] + (rng.nextBoolean() ? "" : "_");
+                default -> s = LOWER[rng.nextInt(LOWER.length)] + "_" + LOWER[rng.nextInt(LOWER.length)] + (rng.nextInt(99) + 1);
+            }
+            s = s.replaceAll("[^A-Za-z0-9_]", "");
+            if (s.length() >= 3) return s.length() > 16 ? s.substring(0, 16) : s;
+        }
+        return oldCandidate();
+    }
+
+    private String leet(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char ch : s.toCharArray()) {
+            char low = Character.toLowerCase(ch);
+            if (rng.nextInt(3) == 0 && (low == 'o' || low == 'e' || low == 'a' || low == 'i')) b.append(low == 'o' ? '0' : low == 'e' ? '3' : low == 'a' ? '4' : '1');
+            else b.append(ch);
+        }
+        return b.toString();
+    }
+
+    private String oldCandidate() {
         String s;
         switch (rng.nextInt(7)) {
             case 0 -> s = FIRST[rng.nextInt(FIRST.length)] + (rng.nextInt(90) + 10);

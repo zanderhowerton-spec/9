@@ -66,6 +66,7 @@ final class ArmyCommand {
                 case "surround" -> surround(s, a);
                 case "follow" -> follow(s, a);
                 case "wander" -> wander(s, a);
+                case "nodeaggro" -> noDeaggro(s, a);
                 case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
                 default -> help(s);
@@ -85,6 +86,7 @@ final class ArmyCommand {
                 "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto] | army surround set <setting> <value> | army surround settings | army surround reset   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
                 "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto] | army follow set|settings|reset   <gray>- the army rings round its leader and comes along, no attacking</gray>",
                 "army wander [team=<name>|army=<name>|all] [radius=20] [here] [busy=calm|normal|busy] | army wander stop [team=..|army=..|all]   <gray>- go about their day in an area (still fight enemies)</gray>",
+                "army nodeaggro on|off|default [team=..|army=..|all]   <gray>- on: never back off to heal, never give up a chase</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
@@ -555,8 +557,9 @@ final class ArmyCommand {
                     : "Every soldier already has a checked name (or none are ready to hand out yet - names still being checked: " + pl.names().pendingCount() + ").");
         }
         LifeCommand.say(s, "Real-account names WITH real skins ready: <white>" + pl.names().verifiedCount() + "</white> (target "
-                + pl.getConfig().getInt("names-pool-target", 300) + ", filled in the background). Being checked: " + pl.names().pendingCount()
-                + ". Skipped for a default skin: " + pl.names().defaultSkipped() + ". names.txt candidates: " + pl.names().fileCount() + ".");
+                + pl.getConfig().getInt("names-pool-target", 1000) + ", filled in the background). Being checked: " + pl.names().pendingCount()
+                + ". Skipped for a default skin: " + pl.names().defaultSkipped() + ", for a skin someone else already has: " + pl.names().dupSkipped()
+                + ". Built-in real usernames left to try: " + pl.names().seedLeft() + "/" + pl.names().seedCount() + ". names.txt candidates: " + pl.names().fileCount() + ".");
         if (pl.names().lastError() != null) LifeCommand.say(s, "<red>Last lookup problem:</red> " + pl.names().lastError());
         if (pl.names().verifiedCount() > 0) LifeCommand.say(s, "<gray>e.g. " + String.join(", ", pl.names().sample(6)));
     }
@@ -858,6 +861,23 @@ final class ArmyCommand {
                 + (here ? "here" : "where their group is") + " (" + busy + "). They still fight enemies that turn up. <gray>/npcx army wander stop</gray>");
     }
 
+    /** army nodeaggro on|off|default [team=|army=|all]: on = never backs off to heal/run, never gives up a chase. */
+    private void noDeaggro(CommandSender s, String[] a) {
+        if (a.length < 3 || !List.of("on", "off", "default").contains(a[2].toLowerCase(Locale.ROOT))) {
+            LifeCommand.err(s, "/npcx army nodeaggro on|off|default [team=<name>|army=<name>|all]   (on = they never back off or give up)");
+            return;
+        }
+        Map<String, String> opt = options(a, 3);
+        List<LifeTrait> picked = pickSoldiers(s, a, opt);
+        List<LifeTrait> ts = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        if (ts.isEmpty()) { LifeCommand.err(s, "Nobody to change (select soldiers, or add team=<name> / army=<name> / all)."); return; }
+        String v = a[2].toLowerCase(Locale.ROOT);
+        Boolean val = v.equals("default") ? null : v.equals("on");
+        for (LifeTrait t : ts) t.setNoDeaggro(val);
+        LifeCommand.say(s, "<white>" + ts.size() + "</white> NPC(s): " + (val == null ? "back to the config default (combat.no-deaggro: " + pl.getConfig().getBoolean("combat.no-deaggro", false) + ")"
+                : val ? "<green>never de-aggro</green> - no running off to heal, no giving up a chase (they heal on the spot)" : "normal de-aggro (back off to heal, can give up a chase)") + ".");
+    }
+
     private void leaveChance(CommandSender s, String[] a) {
         if (a.length < 3) {
             LifeCommand.say(s, "Leave chance: <white>" + pl.getConfig().getDouble("death-leave-chance", 100.0 / 3.0) + "%</white> (a killed NPC leaves the game 1 s after dying).");
@@ -1031,7 +1051,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -1041,6 +1061,7 @@ final class ArmyCommand {
                 case "leader" -> out.addAll(List.of("set", "clear", "list"));
                 case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
+                case "nodeaggro" -> out.addAll(List.of("on", "off", "default"));
                 case "wander" -> out.addAll(List.of("stop", "team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
                 case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
@@ -1056,6 +1077,7 @@ final class ArmyCommand {
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) out.addAll(pl.kits().names());
         else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("nodeaggro")) { out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
         else if (a.length >= 4 && a[1].equalsIgnoreCase("wander")) out.addAll(List.of("team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("load")) out.addAll(List.of("here", "original", "team=", "army=", "formation=saved", "formation=grid", "formation=circle", "formation=line", "spacing=", "dupes"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all")); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }

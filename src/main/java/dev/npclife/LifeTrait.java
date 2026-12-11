@@ -65,6 +65,10 @@ public class LifeTrait extends Trait {
         return army && NPCLifePlugin.get().getConfig().getBoolean("combat.army-default", true);
     }
     void setCombatMode(String m) { this.combatMode = m; }
+    private Boolean noDeaggro;                   // null = use combat.no-deaggro from config
+    /** Never backs off, never gives up a chase. */
+    boolean noDeaggro() { return noDeaggro != null ? noDeaggro : NPCLifePlugin.get().getConfig().getBoolean("combat.no-deaggro", false); }
+    void setNoDeaggro(Boolean v) { this.noDeaggro = v; }
     String combatMode() { return combatMode; }
 
     /** Re-applies this NPC's kit a few ticks after every spawn/respawn (Citizens doesn't keep the live inventory). */
@@ -156,7 +160,7 @@ public class LifeTrait extends Trait {
         y.set("radius", radius);
         y.set("home", homeDist);
         y.set("group", group);
-        y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName);
+        y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro);
         y.set("personality", personalityName);
         if (hasCenter) { y.set("center.world", cWorld); y.set("center.x", cx); y.set("center.y", cy); y.set("center.z", cz); }
         y.set("seq.name", seqName); y.set("seq.loop", seqLoop); y.set("seq.combine", seqCombine);
@@ -179,6 +183,7 @@ public class LifeTrait extends Trait {
         group = y.getString("group", null);
         army = y.getBoolean("army", false); team = y.getString("team", null); skill = y.getDouble("skill", 0.5);
         style = y.getString("style", null); kit = y.getString("kit", null); combatMode = y.getString("combat", null); armyName = y.getString("armyName", null);
+        noDeaggro = y.isBoolean("noDeaggro") ? y.getBoolean("noDeaggro") : null;
         personalityName = y.getString("personality", "default");
         if (y.isConfigurationSection("center")) {
             hasCenter = true; cWorld = y.getString("center.world");
