@@ -303,7 +303,9 @@ final class CombatUtil {
     }
 
     /** Vanilla food values: hunger and saturation (saturation can never exceed the hunger level). */
-    private void addFood(Material m) {
+    void addFood(Material m) { addFood(c.me, m); }
+
+    static void addFood(Player p, Material m) {
         int food; float sat;
         switch (m) {
             case GOLDEN_APPLE, ENCHANTED_GOLDEN_APPLE -> { food = 4; sat = 9.6f; }
@@ -314,13 +316,13 @@ final class CombatUtil {
             case COOKED_CHICKEN -> { food = 6; sat = 7.2f; }
             default -> { return; }
         }
-        Player p = c.me;
+        if (p == null) return;
         int nf = Math.min(20, p.getFoodLevel() + food);
         p.setFoodLevel(nf);
         p.setSaturation(Math.min(nf, p.getSaturation() + sat));
     }
 
-    private static boolean ordinaryFood(ItemStack it) {
+    static boolean ordinaryFood(ItemStack it) {
         if (Gear.isAir(it)) return false;
         return switch (it.getType()) {
             case COOKED_BEEF, COOKED_PORKCHOP, GOLDEN_CARROT, COOKED_MUTTON, COOKED_SALMON, BREAD, BAKED_POTATO, COOKED_COD, COOKED_RABBIT, COOKED_CHICKEN -> true;
@@ -1210,7 +1212,13 @@ final class CombatUtil {
         boolean wantSat = hurt && (!fastRegenOn || hp < max * 0.6);
         boolean beginnerEat = hurt && !c.prof.has(0.5);                          // beginners just eat an apple whenever they are hurt
         boolean waste = !hurt && !absorbGone && c.rng.nextDouble() < c.prof.mistake * 0.01;   // and occasionally waste one
-        if (gap >= 0 && (wantAbsorb || wantSat || beginnerEat || waste || (food < 18 && Gear.findSlot(inv, CombatUtil::ordinaryFood) < 0))) {
+        int meal0 = Gear.findSlot(inv, CombatUtil::ordinaryFood);
+        if (meal0 >= 0 && food < 20 && !wantAbsorb && hp >= max * 0.6 && (food < 18 || wantSat || hurt)) {   // food it already carries comes first:
+            startConsume(meal0);                                                // gapples are saved for absorption and real danger
+            consumeCd = healEnd + 30 + c.rng.nextInt(30);
+            return;
+        }
+        if (gap >= 0 && (wantAbsorb || wantSat || beginnerEat || waste || (food < 18 && meal0 < 0))) {
             startConsume(gap);
             consumeCd = healEnd + 30 + c.rng.nextInt(30);
             return;

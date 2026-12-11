@@ -5,7 +5,7 @@ import org.bukkit.entity.Player;
 
 /**
  * Sprint-jumping while travelling (marching, surrounding, following, retreating): like a player holding sprint + jump.
- * It jumps the moment it lands (vanilla's 10-tick jump delay is the only wait), and every jump gets the vanilla sprint-jump boost.
+ * It jumps the very tick it lands, and every jump gets the vanilla sprint-jump boost.
  */
 final class SprintJumper {
     private long nextHop;
@@ -16,6 +16,6 @@ final class SprintJumper {
         Location goal = b.navigator().getTargetAsLocation();
         if (goal != null && goal.getWorld() == p.getWorld()
                 && Math.hypot(goal.getX() - p.getLocation().getX(), goal.getZ() - p.getLocation().getZ()) < 3.0) return;   // arriving: let go of jump
-        if (now >= nextHop && b.grounded() && b.sprintHop()) nextHop = now + 10;
+        if (now >= nextHop && b.grounded() && b.sprintHop()) nextHop = now + 1;   // no wait: jumps the tick it touches the ground
     }
 }

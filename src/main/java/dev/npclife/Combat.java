@@ -892,7 +892,7 @@ final class Combat {
         lastPathTick = now;
         if (!chargeJump || !sprintWanted || shieldUp || !nav.isNavigating()) return;
         if (!me.isSprinting()) me.setSprinting(true);
-        if (now >= pursuitHopAt && grounded() && brain.sprintHop()) pursuitHopAt = now + 10;   // like holding jump: hops again on landing
+        if (now >= pursuitHopAt && grounded() && brain.sprintHop()) pursuitHopAt = now + 1;   // like holding jump: hops again on landing
     }
 
     /** Hard aggro: punishing a heal, pressing after its own totem pop, or under a charge order. */

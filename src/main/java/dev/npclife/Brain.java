@@ -985,7 +985,27 @@ final class Brain {
         return m == null || m.type != ActionType.FLEE;
     }
 
+    private int eatRealSlot = -1, eatPrevSlot = -1;
+
     private void startEat(Entity e) {
+        if (e instanceof Player p) {                                            // food it really carries comes first
+            org.bukkit.inventory.PlayerInventory inv = p.getInventory();
+            int slot = Gear.findSlot(inv, CombatUtil::ordinaryFood);
+            if (slot >= 0) {
+                eatPrevSlot = inv.getHeldItemSlot();
+                Gear.hold(inv, slot);
+                eatRealSlot = inv.getHeldItemSlot();
+                eatFood = inv.getItemInMainHand().getType();
+                eatOrig = null;
+                eating = true; eatMeta = false; eatPhase = 0;
+                eatStart = now; eatEnd = now + 34;                               // vanilla: 1.6 s to eat
+                eatJump = canJump() && rng.nextDouble() < NPCLifePlugin.get().getConfig().getDouble("eat-jump-chance", 0.6);
+                nextJump = now + 10;
+                syncPose();
+                return;
+            }
+        }
+        eatRealSlot = -1;
         Equipment eq = t.getNPC().getOrAddTrait(Equipment.class);
         ItemStack held = eq.get(Equipment.EquipmentSlot.HAND);
         eatOrig = held == null ? null : held.clone();
@@ -1009,8 +1029,13 @@ final class Brain {
     private void endEat(Entity e) {
         if (eatMeta) AnimUtil.setUsingHeldItem(t.getNPC(), false);
         AnimUtil.play(e, "STOP_USE_ITEM");
+        if (eatRealSlot >= 0 && e instanceof Player p) {                         // used one of its own: it's gone, and it really fed it
+            org.bukkit.inventory.PlayerInventory inv = p.getInventory();
+            ItemStack it = inv.getItem(eatRealSlot);
+            if (it != null && it.getType() == eatFood) { Gear.consume(inv, eatRealSlot, 1); CombatUtil.addFood(p, eatFood); }
+        }
         restoreHand();
-        double gain = switch (eatFood) { case BREAD -> 5; case COOKED_BEEF -> 8; case GOLDEN_CARROT -> 6; default -> 3; };
+        double gain = switch (eatFood) { case BREAD -> 5; case COOKED_BEEF, COOKED_PORKCHOP -> 8; case GOLDEN_CARROT, COOKED_MUTTON, COOKED_SALMON, COOKED_CHICKEN -> 6; default -> 3; };
         satiety = Math.min(20, satiety + gain + 6);
         eating = false; eatJump = false; eatMeta = false; eatOrig = null;
         nextEat = now + 20 * 30;
@@ -1024,6 +1049,12 @@ final class Brain {
     }
 
     private void restoreHand() {
+        if (eatRealSlot >= 0) {                                                  // it held its own food: just switch back
+            Entity e = ent();
+            if (e instanceof Player p && eatPrevSlot >= 0 && eatPrevSlot <= 8) p.getInventory().setHeldItemSlot(eatPrevSlot);
+            eatRealSlot = -1; eatPrevSlot = -1;
+            return;
+        }
         t.getNPC().getOrAddTrait(Equipment.class).set(Equipment.EquipmentSlot.HAND, eatOrig == null ? new ItemStack(Material.AIR) : eatOrig);
     }
 
@@ -1216,7 +1247,7 @@ final class Brain {
         if (nav().isNavigating()) {
             if (e instanceof Player pl && !pl.isSprinting() && manualSprint && !eating && !manualSneak && !autoSneak) pl.setSprinting(true);
             boolean sprinting = e instanceof Player pl2 && pl2.isSprinting();
-            if (sprinting && now >= nextJump && onGround(e) && sprintHop()) nextJump = now + 10;   // holding jump: jumps again the moment it lands
+            if (sprinting && now >= nextJump && onGround(e) && sprintHop()) nextJump = now + 1;    // holding jump: jumps again the moment it lands
         } else if (slots.get(Channel.MOVE) == null && now >= nextSJ) {
             nextSJ = now + 20;
             force(ActionType.WALK, -1);                      // keep travelling so it really sprint-jumps forward
