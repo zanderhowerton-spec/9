@@ -448,6 +448,53 @@ final class NameManager {
         return fixed;
     }
 
+    /**
+     * Gives soldiers new checked names + unique real skins.
+     * mode "all": every one of them; "fix": only those with a fake/default-skin name or a skin another NPC also wears.
+     * Returns {renamed, left without a new name because none were ready}.
+     */
+    int[] renameSoldiers(List<LifeTrait> ts, boolean all) {
+        Set<String> used = new HashSet<>();
+        for (net.citizensnpcs.api.npc.NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) used.add(org.bukkit.ChatColor.stripColor(n.getName()).toLowerCase(Locale.ROOT));
+        Map<String, Integer> wearers = new java.util.HashMap<>();
+        for (net.citizensnpcs.api.npc.NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) {
+            String hh = skinOf(n);
+            if (hh != null) wearers.merge(hh, 1, Integer::sum);
+        }
+        Set<String> keptOnce = new HashSet<>();
+        int done = 0, short_ = 0;
+        for (LifeTrait t : ts) {
+            net.citizensnpcs.api.npc.NPC n = t.getNPC();
+            boolean go = all;
+            if (!go) {
+                String hh = skinOf(n);
+                boolean dup = hh != null && wearers.getOrDefault(hh, 0) > 1 && !keptOnce.add(hh);   // the first wearer keeps it
+                go = dup || status(org.bukkit.ChatColor.stripColor(n.getName())) == Status.BAD;
+            }
+            if (!go) continue;
+            List<Pick> p = take(1, used, false);
+            if (p.isEmpty()) { short_++; continue; }
+            rename(n, p.get(0));
+            done++;
+        }
+        return new int[]{done, short_};
+    }
+
+    private static String skinOf(net.citizensnpcs.api.npc.NPC n) {
+        try { return n.hasTrait(net.citizensnpcs.trait.SkinTrait.class) ? skinHash(n.getOrAddTrait(net.citizensnpcs.trait.SkinTrait.class).getTexture()) : null; }
+        catch (Throwable ex) { return null; }
+    }
+
+    private static void rename(net.citizensnpcs.api.npc.NPC n, Pick pk) {
+        if (n.isSpawned()) {
+            org.bukkit.Location at = n.getEntity().getLocation();
+            n.despawn(net.citizensnpcs.api.event.DespawnReason.PENDING_RESPAWN);
+            n.setName(pk.name());
+            applySkin(n, pk);
+            n.spawn(at);
+        } else { n.setName(pk.name()); applySkin(n, pk); }
+    }
+
     private BukkitTask fixTask;
 
     void startAutoFix() {

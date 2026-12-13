@@ -30,6 +30,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private SpeechManager speech;
     private SurroundManager surround;
     private RetreatManager retreat;
+    private DataSafety safety;
     private int leftCount;
     private SequenceRecorder recorder;
     private TraitInfo traitInfo;
@@ -51,7 +52,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         instance = this;
-        saveDefaultConfig();
+        safety = new DataSafety(this);
+        safety.beforeLoad();                                                    // backs up data on a new version, adds new config settings
         // 0.9.10: the ring settings changed (old ones made it too spread out). Drop the old values so the new defaults apply.
         boolean migrated = false;
         for (String sec : new String[]{"surround", "follow"}) {
@@ -85,7 +87,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         brains = new BrainManager(this);
 
         traitInfo = TraitInfo.create(LifeTrait.class);
-        CitizensAPI.getTraitFactory().registerTrait(traitInfo);
+        try { CitizensAPI.getTraitFactory().registerTrait(traitInfo); } catch (Throwable ex) { getLogger().warning("Trait already registered: " + ex.getMessage()); }
+        safety.start();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new CombatListener(), this);
 
@@ -102,6 +105,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (safety != null) safety.stop();                                      // last copy of everyone's data + Citizens save
         CombatLog.stopAll();
         if (surround != null) surround.stopAll();
         if (retreat != null) retreat.stopAll();
@@ -110,7 +114,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         if (speech != null) speech.stop(null);
         if (recorder != null) recorder.stop();
         if (brains != null) brains.stop();
-        try { if (traitInfo != null) CitizensAPI.getTraitFactory().deregisterTrait(traitInfo); } catch (Throwable ignored) { }
+        // the trait stays registered: Citizens saves its NPCs after NPCLife stops, and must still save their NPCLife data
     }
 
     void reload() {

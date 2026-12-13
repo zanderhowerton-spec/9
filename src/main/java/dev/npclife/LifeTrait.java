@@ -154,7 +154,10 @@ public class LifeTrait extends Trait {
     @Override public void onRemove() { brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
 
     @Override
-    public void save(DataKey key) {
+    public void save(DataKey key) { key.setString("state", exportState()); }
+
+    /** Everything this trait remembers, as text (also kept in NPCLife's own army backup). */
+    String exportState() {
         YamlConfiguration y = new YamlConfiguration();
         y.set("enabled", enabled);
         y.set("radius", radius);
@@ -169,14 +172,18 @@ public class LifeTrait extends Trait {
         for (Material m : hotbar) hb.add(m.name());
         y.set("hotbar", hb);
         p.write(y.createSection("p"));
-        key.setString("state", y.saveToString());
+        return y.saveToString();
     }
 
     @Override
     public void load(DataKey key) throws NPCLoadException {
         if (!key.keyExists("state")) return;
+        importState(key.getString("state"));
+    }
+
+    void importState(String state) {
         YamlConfiguration y = new YamlConfiguration();
-        try { y.loadFromString(key.getString("state")); } catch (InvalidConfigurationException ex) { return; }
+        try { y.loadFromString(state); } catch (InvalidConfigurationException ex) { return; }
         enabled = y.getBoolean("enabled", false);
         radius = y.getDouble("radius", 100);
         homeDist = y.getDouble("home", -1);

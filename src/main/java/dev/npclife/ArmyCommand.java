@@ -70,6 +70,8 @@ final class ArmyCommand {
                 case "follow" -> follow(s, a);
                 case "wander" -> wander(s, a);
                 case "tp", "teleport" -> teleport(s, a);
+                case "info" -> info(s, a);
+                case "refresh", "update" -> refresh(s, a);
                 case "nodeaggro" -> noDeaggro(s, a);
                 case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
@@ -95,6 +97,10 @@ final class ArmyCommand {
                 "army wander [team=<name>|army=<name>|all] [radius=20] [here] [busy=calm|normal|busy] | army wander stop [team=..|army=..|all]   <gray>- go about their day in an area (still fight enemies)</gray>",
                 "army nodeaggro on|off|default [team=..|army=..|all]   <gray>- on: never back off to heal, never give up a chase</gray>",
                 "army tp <here|player|x y z> [team=..|army=..|all] [near=<radius>] [count=<n>] [formation=keep|grid|circle|line] [spacing=2]   <gray>- teleport soldiers (no team/army = the selection)</gray>",
+                "army info [team|army]   <gray>- soldier count, alive/dead, leaders, kits, names</gray>",
+                "army refresh [team=..|army=..|all] [names]   <gray>- bring existing soldiers up to date (kit + armor mix, names/skins)</gray>",
+                "army remove near <radius> [team|army] [count=<n>] | army remove selected",
+                "army names reroll [team=..|army=..|all]   <gray>- everyone gets a new real name + unique skin</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
@@ -508,7 +514,34 @@ final class ArmyCommand {
     }
 
     private void remove(CommandSender s, String[] a) {
-        if (a.length < 3) { LifeCommand.err(s, "/npcx army remove <team|all>"); return; }
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army remove <team|all> | army remove near <radius> [team|army] [count=<n>] | army remove selected"); return; }
+        if (a[2].equalsIgnoreCase("selected") || a[2].equalsIgnoreCase("selection")) {
+            List<LifeTrait> sel = new ArrayList<>(lc.targets(s));
+            sel.removeIf(t -> !t.isArmy());
+            for (LifeTrait t : sel) t.getNPC().destroy();
+            lc.setSelection(s, new LinkedHashSet<>());
+            LifeCommand.say(s, "Removed <white>" + sel.size() + "</white> selected soldier(s).");
+            return;
+        }
+        if (a[2].equalsIgnoreCase("near")) {
+            if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only."); return; }
+            double r;
+            try { r = a.length > 3 ? Double.parseDouble(a[3]) : 10; } catch (NumberFormatException ex) { LifeCommand.err(s, "/npcx army remove near <radius> [team|army] [count=<n>]"); return; }
+            String grp = a.length > 4 && !a[4].contains("=") ? a[4] : null;
+            Map<String, String> o = options(a, 4);
+            List<LifeTrait> close = new ArrayList<>();
+            for (LifeTrait t : armyMembers(grp)) {
+                if (!t.getNPC().isSpawned()) continue;
+                Entity e = t.getNPC().getEntity();
+                if (e.getWorld() == p.getWorld() && e.getLocation().distance(p.getLocation()) <= r) close.add(t);
+            }
+            close.sort(Comparator.comparingDouble(t -> t.getNPC().getEntity().getLocation().distance(p.getLocation())));
+            if (o.containsKey("count")) try { int k = Math.max(1, Integer.parseInt(o.get("count"))); if (close.size() > k) close = new ArrayList<>(close.subList(0, k)); } catch (NumberFormatException ex) { /* all */ }
+            for (LifeTrait t : close) t.getNPC().destroy();
+            lc.setSelection(s, new LinkedHashSet<>());
+            LifeCommand.say(s, "Removed <white>" + close.size() + "</white> soldier(s) within " + (long) r + " blocks" + (grp != null ? " from <white>" + grp + "</white>" : "") + ".");
+            return;
+        }
         String team = a[2].equalsIgnoreCase("all") ? null : a[2];
         List<LifeTrait> list = armyMembers(team);
         for (LifeTrait t : list) t.getNPC().destroy();
@@ -566,10 +599,23 @@ final class ArmyCommand {
     private void names(CommandSender s, String[] a) {
         if (a.length > 2 && a[2].equalsIgnoreCase("reload")) pl.names().load();
         if (a.length > 2 && a[2].equalsIgnoreCase("refill")) pl.names().requestRefill();
+        if (a.length > 2 && (a[2].equalsIgnoreCase("reroll") || a[2].equalsIgnoreCase("new"))) {
+            Map<String, String> opt = options(a, 3);
+            List<LifeTrait> picked = pickSoldiers(s, a, opt);
+            List<LifeTrait> ts = picked != null ? picked : lc.targets(s);
+            if (ts.isEmpty()) { LifeCommand.err(s, "/npcx army names reroll [team=<name>|army=<name>|all]   (no team/army = your selection)"); return; }
+            int[] r = pl.names().renameSoldiers(ts, true);
+            LifeCommand.say(s, "<white>" + r[0] + "</white> soldier(s) got a new real player's name and their own unique skin."
+                    + (r[1] > 0 ? " <yellow>" + r[1] + " kept their old name - not enough checked names ready yet (" + pl.names().verifiedCount() + " ready). Run it again in a few minutes.</yellow>" : ""));
+            return;
+        }
         if (a.length > 2 && a[2].equalsIgnoreCase("fix")) {
-            int n = pl.names().fixSoldiers(1000, true);
-            LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) with a default skin / fake name got a real player's name and skin."
-                    : "Every soldier already has a checked name (or none are ready to hand out yet - names still being checked: " + pl.names().pendingCount() + ").");
+            Map<String, String> opt = options(a, 3);
+            List<LifeTrait> picked = pickSoldiers(s, a, opt);
+            int[] r = pl.names().renameSoldiers(picked != null ? picked : armyMembers(null), false);
+            LifeCommand.say(s, r[0] > 0 ? "<white>" + r[0] + "</white> soldier(s) with a default skin, a fake name or a skin another NPC also wears got a real player's name and their own skin."
+                    + (r[1] > 0 ? " <yellow>" + r[1] + " still waiting - not enough checked names ready.</yellow>" : "")
+                    : "Every soldier already has a checked name and a unique skin" + (r[1] > 0 ? " (" + r[1] + " waiting for checked names)" : "") + ". Names still being checked: " + pl.names().pendingCount() + ".");
         }
         LifeCommand.say(s, "Real-account names WITH real skins ready: <white>" + pl.names().verifiedCount() + "</white> (target "
                 + pl.getConfig().getInt("names-pool-target", 1000) + ", filled in the background). Being checked: " + pl.names().pendingCount()
@@ -976,6 +1022,86 @@ final class ArmyCommand {
         LifeCommand.say(s, "Teleported <white>" + n + "</white> soldier(s) (" + form + "). They're selected.");
     }
 
+    /** army info [team|army]: how many soldiers, alive / dead, leaders, kits, skill, who they are. */
+    private void info(CommandSender s, String[] a) {
+        if (a.length < 3) {                                                     // an overview of every group
+            Map<String, List<LifeTrait>> groups = new TreeMap<>();
+            for (LifeTrait t : armyMembers(null)) groups.computeIfAbsent(t.armyName() != null ? t.armyName() : String.valueOf(t.team()), k -> new ArrayList<>()).add(t);
+            if (groups.isEmpty()) { LifeCommand.say(s, "No army NPCs."); return; }
+            LifeCommand.say(s, "Armies <gray>(details: /npcx army info <name>)</gray>:");
+            for (Map.Entry<String, List<LifeTrait>> en : groups.entrySet()) {
+                long alive = en.getValue().stream().filter(t -> t.getNPC().isSpawned()).count();
+                LifeCommand.say(s, "  <white>" + en.getKey() + "</white>: " + alive + " alive / " + en.getValue().size() + " soldiers, leader: <white>" + leaderNames(en.getKey(), en.getValue()) + "</white>");
+            }
+            return;
+        }
+        String g = a[2].toLowerCase(Locale.ROOT);
+        List<LifeTrait> ms = armyMembers(g);
+        if (ms.isEmpty()) { LifeCommand.err(s, "No army or team called '" + a[2] + "'."); return; }
+        long alive = ms.stream().filter(t -> t.getNPC().isSpawned()).count();
+        Map<String, Integer> teams = new TreeMap<>(), labels = new TreeMap<>(), kitsUsed = new TreeMap<>(), styles = new TreeMap<>();
+        double skill = 0;
+        int nod = 0, wander = 0;
+        for (LifeTrait t : ms) {
+            teams.merge(String.valueOf(t.team()), 1, Integer::sum);
+            labels.merge(String.valueOf(t.armyName()), 1, Integer::sum);
+            kitsUsed.merge(t.kit() == null ? "(none)" : t.kit(), 1, Integer::sum);
+            styles.merge(t.style() == null ? "(default)" : t.style(), 1, Integer::sum);
+            skill += t.skill();
+            if (t.noDeaggro()) nod++;
+            if (t.isEnabled()) wander++;
+        }
+        LifeCommand.say(s, "<white>" + g + "</white>: <white>" + ms.size() + "</white> soldiers - <green>" + alive + " alive</green>, <red>" + (ms.size() - alive) + " dead/despawned</red>");
+        LifeCommand.say(s, "  Leader(s): <white>" + leaderNames(g, ms) + "</white>");
+        LifeCommand.say(s, "  Teams: " + teams + "   Army names: " + labels);
+        LifeCommand.say(s, "  Kits: " + kitsUsed + "   Styles: " + styles);
+        LifeCommand.say(s, "  Average skill: <white>" + Math.round(skill / ms.size() * 100) + "</white>   Never de-aggro: " + nod + "   Wandering: " + wander);
+        List<String> names = new ArrayList<>();
+        for (LifeTrait t : ms) names.add((t.getNPC().isSpawned() ? "" : "<gray>") + org.bukkit.ChatColor.stripColor(t.getNPC().getName()) + (t.getNPC().isSpawned() ? "" : "</gray>"));
+        LifeCommand.say(s, "  Soldiers: " + String.join(", ", names));
+    }
+
+    /** The leader of the group itself, plus the leaders of the teams/armies its soldiers belong to. */
+    private String leaderNames(String g, List<LifeTrait> ms) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        Set<String> groups = new java.util.LinkedHashSet<>();
+        groups.add(g.toLowerCase(Locale.ROOT));
+        for (LifeTrait t : ms) { if (t.team() != null) groups.add(t.team().toLowerCase(Locale.ROOT)); if (t.armyName() != null) groups.add(t.armyName().toLowerCase(Locale.ROOT)); }
+        for (String x : groups) {
+            java.util.UUID u = pl.teams().leaderOf(x);
+            if (u == null) continue;
+            String name = null;
+            Player op = Bukkit.getPlayer(u);
+            if (op != null) name = op.getName();
+            if (name == null) { NPC n = CitizensAPI.getNPCRegistry().getByUniqueId(u); if (n != null) name = org.bukkit.ChatColor.stripColor(n.getName()) + (n.isSpawned() ? "" : " (dead)"); }
+            if (name == null) { org.bukkit.OfflinePlayer of = Bukkit.getOfflinePlayer(u); name = of.getName() != null ? of.getName() + " (offline)" : u.toString().substring(0, 8); }
+            out.add(name + (groups.size() > 1 ? " [" + x + "]" : ""));
+        }
+        return out.isEmpty() ? "none" : String.join(", ", out);
+    }
+
+    /**
+     * army refresh [team=|army=|all] [names]: brings existing soldiers up to date with the newest features -
+     * kit re-applied (armor mix rolled), fake/default-skin names and shared skins replaced; "names" gives everyone new names + skins.
+     */
+    private void refresh(CommandSender s, String[] a) {
+        Map<String, String> opt = options(a, 2);
+        List<LifeTrait> picked = pickSoldiers(s, a, opt);
+        List<LifeTrait> ts = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        ts.removeIf(t -> !t.isArmy());
+        if (ts.isEmpty()) { LifeCommand.err(s, "/npcx army refresh [team=<name>|army=<name>|all] [names]   (no team/army = your selection)"); return; }
+        boolean allNames = Arrays.asList(a).contains("names");
+        int kitted = 0;
+        for (LifeTrait t : ts) {
+            Kit k = t.kit() == null ? null : pl.kits().get(t.kit());
+            if (k != null && t.getNPC().isSpawned() && !t.brain().combat().engaged()) { KitManager.apply(t.getNPC(), k); kitted++; }
+        }
+        int[] r = pl.names().renameSoldiers(ts, allNames);
+        LifeCommand.say(s, "Refreshed <white>" + ts.size() + "</white> soldier(s): kit re-applied to " + kitted + " (armor mix rolled, fighting ones skipped), "
+                + r[0] + (allNames ? " got new names + skins" : " fake/default/shared-skin names replaced") + (r[1] > 0 ? ", <yellow>" + r[1] + " waiting for more checked names</yellow>" : "")
+                + ". Real-food eating and the other AI changes already apply to everyone.");
+    }
+
     private static boolean isNum(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }
 
     private void leaveChance(CommandSender s, String[] a) {
@@ -1238,7 +1364,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -1253,14 +1379,16 @@ final class ArmyCommand {
                 case "wander" -> out.addAll(List.of("stop", "team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
                 case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
-                case "names" -> out.addAll(List.of("reload", "refill", "fix"));
+                case "names" -> out.addAll(List.of("reload", "refill", "fix", "reroll"));
+                case "info" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
+                case "refresh", "update" -> out.addAll(List.of("all", "names", "team=", "army="));
                 case "load", "deletesave" -> out.addAll(saveNames());
                 case "save" -> { out.addAll(saveNames()); }
                 case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
                 case "kit" -> out.addAll(List.of("save", "apply", "list", "delete", "armormix", "load", "shulker"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));
                 case "vulnerable" -> out.addAll(List.of("on", "off"));
-                case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); if (a[1].equalsIgnoreCase("remove")) out.add("all"); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
+                case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); if (a[1].equalsIgnoreCase("remove")) out.addAll(List.of("all", "near", "selected")); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
                 default -> { }
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) { out.addAll(pl.kits().names()); if (a[2].equalsIgnoreCase("load")) out.add("undo"); }

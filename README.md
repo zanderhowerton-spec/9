@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.19.jar
+    mvn package            # -> target/NPCLife-0.9.20.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.19.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.20.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,13 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.20
+- Updates keep everything: a new version backs up plugins/NPCLife to backups/<old version>_<date>/, adds new config settings without touching yours, keeps its own copy of every NPC's data (army-backup.yml, restored automatically if Citizens ever loads an NPC without it) and has Citizens save every 5 minutes and on shutdown.
+- `army refresh [team=|army=|all] [names]`: bring existing soldiers up to date (kit + armor mix re-applied, fake/default/shared-skin names replaced; `names` = everyone new).
+- `army names reroll [team=|army=|all]`, `army names fix [team=..]` (now also fixes skins two NPCs share).
+- `army remove near <radius> [team|army] [count=<n>]`, `army remove selected`.
+- `army info [team|army]`: soldiers, alive/dead, leader(s), kits, styles, skill, names.
 
 ## New in 0.9.19
 - `army kit armormix <kit> iron:1-2 [netherite:0-1] | off`: each time the kit is put on, that many random armor pieces are swapped to that material (enchantments, trims, names kept).
