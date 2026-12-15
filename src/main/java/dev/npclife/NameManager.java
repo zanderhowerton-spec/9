@@ -86,6 +86,9 @@ final class NameManager {
     private final List<String> seedNames = Collections.synchronizedList(new ArrayList<>());   // real Java usernames shipped with the plugin
     private int seedIdx;
     private final Set<String> skinHashes = ConcurrentHashMap.newKeySet();   // every verified skin is a different skin
+    private final Map<String, Boolean> verdicts = new ConcurrentHashMap<>(); // texture id -> true = a real custom skin, false = a built-in default (or invisible)
+    private final List<int[]> defaultSkins = new ArrayList<>();               // Mojang's default skins, pixel by pixel (64x64 ARGB)
+    private volatile boolean skinFileDirty;
     private volatile int dupSkipped;
     private final List<String> recheck = Collections.synchronizedList(new ArrayList<>());   // names to check (old cache, soldiers already in the world)
     private final List<Skin> verified = Collections.synchronizedList(new ArrayList<>());
@@ -107,6 +110,8 @@ final class NameManager {
     private File oldFile() { return new File(plugin.getDataFolder(), "verified-names.txt"); }
 
     void load() {
+        loadDefaultSkins();
+        loadVerdicts();
         fileNames.clear();
         seedNames.clear();
         skinHashes.clear();
@@ -188,6 +193,7 @@ final class NameManager {
         List<Skin> real;
         synchronized (verified) { real = new ArrayList<>(verified); }
         Collections.shuffle(real, rng);
+        real.sort((x, y) -> Boolean.compare(!Boolean.TRUE.equals(verdicts.get(String.valueOf(x.hash()))), !Boolean.TRUE.equals(verdicts.get(String.valueOf(y.hash())))));   // pixel-checked first
         Set<String> worn = skinsInUse();                                        // no two soldiers in the world wear the same skin
         List<Pick> out = new ArrayList<>();
         List<Skin> spare = new ArrayList<>();
@@ -272,10 +278,12 @@ final class NameManager {
 
     /** One account at a time: fetch its signed skin from Mojang's session server; default skins are skipped. */
     private void skinStep() {
-        if (skinBusy || System.currentTimeMillis() < skinBackoffUntil || pending.isEmpty()) return;
+        if (skinBusy || System.currentTimeMillis() < skinBackoffUntil) return;
         skinBusy = true;
-        Profile pr = pending.poll();
+        Profile pr = null;
         try {
+            if (recheckOne()) return;                                            // first clean old entries of default skins
+            pr = pending.poll();
             if (pr == null) return;
             HttpRequest req = HttpRequest.newBuilder(URI.create(SESSION + pr.id() + "?unsigned=false")).timeout(Duration.ofSeconds(10)).GET().build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -297,6 +305,9 @@ final class NameManager {
                 defaultSkipped++;
                 return;
             }
+            Boolean real = judge(value);                                         // a built-in default picked in the launcher looks just like an upload
+            if (real == null) { pending.add(pr); skinBackoffUntil = System.currentTimeMillis() + 10_000; return; }
+            if (!real) { rejected.add(l); rejected.add(pr.name().toLowerCase(Locale.ROOT)); defaultSkipped++; return; }
             Skin sk = new Skin(name, value, sig);
             String hh = sk.hash();
             if (hh != null && !skinHashes.add(hh)) { rejected.add(l); dupSkipped++; return; }   // someone else already wears this exact skin
@@ -309,6 +320,112 @@ final class NameManager {
             lastError = "skin check: " + ex.getClass().getSimpleName() + ": " + ex.getMessage();
             skinBackoffUntil = System.currentTimeMillis() + 30_000;
         } finally { skinBusy = false; }
+    }
+
+    // ------------------------------------------------------------------ built-in default skins, compared pixel by pixel
+    // Since 2022 there are 9 default skins (Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny, Zuri) x wide/slim, plus the old Steve/Alex.
+    // Players who pick one in the launcher get it as a normal uploaded texture - so the texture is downloaded and compared.
+    private static final String[] DEFAULT_FILES = {"wide_steve", "wide_alex", "wide_ari", "wide_efe", "wide_kai", "wide_makena", "wide_noor", "wide_sunny", "wide_zuri",
+            "slim_steve", "slim_alex", "slim_ari", "slim_efe", "slim_kai", "slim_makena", "slim_noor", "slim_sunny", "slim_zuri", "old_steve", "old_alex", "old_steve_legacy"};
+
+    private void loadDefaultSkins() {
+        defaultSkins.clear();
+        for (String f : DEFAULT_FILES) {
+            try (java.io.InputStream in = plugin.getResource("default-skins/" + f + ".png")) {
+                if (in == null) continue;
+                int[] px = pixels(javax.imageio.ImageIO.read(in));
+                if (px != null) defaultSkins.add(px);
+            } catch (Exception ex) { plugin.getLogger().warning("Could not read default skin " + f + ": " + ex); }
+        }
+    }
+
+    private File verdictFile() { return new File(plugin.getDataFolder(), "skin-verdicts.txt"); }
+
+    private void loadVerdicts() {
+        verdicts.clear();
+        try {
+            if (verdictFile().exists())
+                for (String line : Files.readAllLines(verdictFile().toPath())) {
+                    String[] p = line.trim().split(" ");
+                    if (p.length == 2) verdicts.put(p[0], p[1].equals("custom"));
+                }
+        } catch (IOException ignored) { }
+    }
+
+    /** 64x64 ARGB (a legacy 64x32 skin fills the top half), or null. */
+    private static int[] pixels(java.awt.image.BufferedImage img) {
+        if (img == null || img.getWidth() != 64 || (img.getHeight() != 64 && img.getHeight() != 32)) return null;
+        int[] out = new int[64 * 64];
+        for (int y = 0; y < img.getHeight(); y++) for (int x = 0; x < 64; x++) out[y * 64 + x] = img.getRGB(x, y);
+        return out;
+    }
+
+    /** True for a built-in default skin (or a near-copy), or a skin that's (almost) invisible. */
+    private boolean looksDefault(int[] a) {
+        int opaque = 0;
+        for (int v : a) if ((v >>> 24) != 0) opaque++;
+        if (opaque < 300) return true;                                           // invisible / nearly empty
+        for (int[] d : defaultSkins) {
+            int n = 0, diff = 0;
+            for (int i = 0; i < a.length; i++) {
+                int p = a[i], q = d[i], pa = p >>> 24, qa = q >>> 24;
+                if (pa == 0 && qa == 0) continue;
+                n++;
+                if ((pa == 0) != (qa == 0) || Math.abs(((p >> 16) & 255) - ((q >> 16) & 255)) > 24 || Math.abs(((p >> 8) & 255) - ((q >> 8) & 255)) > 24
+                        || Math.abs((p & 255) - (q & 255)) > 24) diff++;
+            }
+            if (n > 0 && diff <= n * 0.08) return true;
+        }
+        return false;
+    }
+
+    /** Downloads the skin texture (once per texture id) and decides: real custom skin or not. Null if it couldn't be fetched. */
+    private Boolean judge(String b64) throws Exception {
+        String url;
+        try {
+            JsonObject tex = JsonParser.parseString(new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8)).getAsJsonObject();
+            url = tex.getAsJsonObject("textures").getAsJsonObject("SKIN").get("url").getAsString();
+        } catch (Exception ex) { return false; }
+        String id = url.substring(url.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        Boolean known = verdicts.get(id);
+        if (known != null) return known;
+        HttpResponse<byte[]> res = http.send(HttpRequest.newBuilder(URI.create(url.replace("http://", "https://"))).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        if (res.statusCode() != 200) return null;
+        int[] px = pixels(javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(res.body())));
+        boolean custom = px != null && !looksDefault(px);
+        verdicts.put(id, custom);
+        Files.writeString(verdictFile().toPath(), id + " " + (custom ? "custom" : "default") + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        return custom;
+    }
+
+    /** Skins saved before this check existed: look at one, and drop it from the pool if it's really a default skin. */
+    private boolean recheckOne() throws Exception {
+        Skin todo = null;
+        synchronized (verified) {
+            for (Skin sk : verified) { String h = sk.hash(); if (h == null || !verdicts.containsKey(h)) { todo = sk; break; } }
+        }
+        if (todo == null) {
+            if (skinFileDirty) rewriteSkinFile();
+            return false;
+        }
+        Boolean ok = judge(todo.value());
+        if (ok == null) return true;
+        if (!ok) {
+            verified.remove(todo);
+            byName.remove(todo.name().toLowerCase(Locale.ROOT));
+            rejected.add(todo.name().toLowerCase(Locale.ROOT));
+            defaultSkipped++;
+            skinFileDirty = true;
+        }
+        return true;
+    }
+
+    private void rewriteSkinFile() {
+        StringBuilder b = new StringBuilder();
+        synchronized (verified) { for (Skin sk : verified) b.append(sk.name()).append('\t').append(sk.value()).append('\t').append(sk.signature()).append('\n'); }
+        try { Files.writeString(skinFile().toPath(), b.toString(), StandardCharsets.UTF_8); skinFileDirty = false; }
+        catch (IOException ex) { lastError = "could not rewrite verified-skins.txt: " + ex.getMessage(); }
     }
 
     /** True if the textures property holds a custom skin (not missing, not one of Minecraft's built-in default skins). */
