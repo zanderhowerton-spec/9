@@ -62,6 +62,10 @@ combat:
   ping-ms: 20                # simulated ping: the NPC's swings and reactions arrive this much later on average (0 = none)
   potion-throw-volume: 0.2   # NPC splash-potion throw sound (vanilla is 0.5)
   potion-break-volume: 1.6   # extra glass-break sound when an NPC's potion lands (0 = only vanilla's)
+  web-frequency: 1.0          # how readily NPCs web you (2 = twice as keen, 0 = never)
+  web-cooldown-min: 4         # seconds between one NPC's webs (random between min and max) - often, never every second
+  web-cooldown-max: 9
+  web-exchange-chance: 0.18   # chance to web you in a close exchange (other situations - chasing, healing, escaping - are higher)
   no-deaggro: false          # true = NPCs never back off to heal or give up a chase (per army: /npcx army nodeaggro on)
   unweb-water-chance: 0.4    # opponent stuck in a web (can't be hit through it): chance to water it instead of breaking the bottom web
   retreat-calm-view: 8       # for a while after a retreat, NPCs only fight enemies this close

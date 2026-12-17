@@ -1377,9 +1377,9 @@ final class Brain {
         if (e instanceof LivingEntity le) { if (offhand) le.swingOffHand(); else le.swingMainHand(); }
     }
 
-    void wave() {
+    void wave() {                                                               // cheering: only the main hand swings
         for (int i = 0; i < 4; i++)
-            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> swing(true), i * 7L);
+            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> swing(false), i * 7L);
     }
 
     /** Start an action right now (ignores probability/cooldown, interrupts lower things). */

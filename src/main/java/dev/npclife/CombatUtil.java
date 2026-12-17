@@ -635,32 +635,64 @@ final class CombatUtil {
         else cutWeb(web, false);
     }
 
+    private long webLookAt;
+
+    /**
+     * Webs the way real players use them - often, but never every second (combat.web-cooldown seconds between webs):
+     * - running off to heal while they chase: a web in their path
+     * - chasing someone who runs: a web at their feet so they can't get away
+     * - they're healing / low and backing off: trap them before they can top up or pearl out
+     * - about to heal itself with them close: web them first, then heal in peace
+     * - now and then in a close exchange, to break their momentum
+     * It switches to the web, looks at the spot, swings and places it (sometimes a quick double click), then goes back to its weapon.
+     */
     private void tryWeb(double dist, double frac) {
         long now = c.now;
-        if (now < webCd || webBusyUntil > now || c.target == null || !c.prof.has(0.3)) return;
+        if (now < webCd || now < webLookAt || webBusyUntil > now || c.target == null || healing || throwing()) return;
+        webLookAt = now + 8 + c.rng.nextInt(6);                                 // thinks about a web a couple of times a second, not every tick
         PlayerInventory inv = inv();
         int slot = Gear.findSlot(inv, Material.COBWEB);
-        if (slot < 0 || dist < 2.0 || dist > 5.8 || inWeb(c.target) || !c.visible) return;
+        if (slot < 0 || dist < 2.4 || dist > 5.5 || inWeb(c.target) || inWeb(c.me) || !c.visible || Combat.airborne(c.target)) return;
+        double tFrac = c.target instanceof org.bukkit.entity.LivingEntity tl ? tl.getHealth() / Math.max(1.0, tl.getMaxHealth()) : 1;
+        Vector tv = c.target.getVelocity().setY(0);
+        Vector toMe = c.me.getLocation().toVector().subtract(c.target.getLocation().toVector()).setY(0);
+        boolean theyCome = toMe.lengthSquared() > 0.01 && tv.dot(toMe.clone().normalize()) > 0.08;      // moving towards it
+        boolean theyRun = toMe.lengthSquared() > 0.01 && tv.dot(toMe.clone().normalize()) < -0.08;      // moving away
         boolean retreating = c.state == Combat.State.RETREAT || c.state == Combat.State.HEAL;
-        boolean chasing = c.state == Combat.State.PURSUE;
-        boolean stun = false;                                                        // no stun webs: nobody can be hit inside a web
-        if (!stun && dist < 2.6) return;
-        double p = c.prof.utility * (retreating ? 0.5 : chasing ? 0.35 : stun ? 0.5 : 0.06) * (0.5 + 0.5 * c.prof.skill) * c.prof.webAff;
-        if (c.rng.nextDouble() >= p) return;
-        final Block b = c.target.getLocation().getBlock();
-        if (!b.getType().isAir() || c.me.getLocation().getBlock().equals(b) || !hasSupport(b) || Combat.airborne(c.target)) return;   // never itself, never in mid-air
-        webCd = now + 160 + c.rng.nextInt(120);
-        Gear.hold(inv, slot);
+        String why = null;
+        double p = 0;
+        if (retreating && theyCome) { p = 0.75; why = "in their path while it backs off"; }
+        else if (c.state == Combat.State.PURSUE || (theyRun && dist > 3)) { p = 0.55; why = "they're running"; }
+        else if (c.targetHealing() || (tFrac < 0.35 && theyRun)) { p = 0.65; why = "stop their heal/escape"; }
+        else if (frac < c.prof.healAt + 0.1 && dist < 4.5) { p = 0.5; why = "web them, then heal"; }
+        else if (dist < 4.2) { p = Combat.cfg("web-exchange-chance", 0.18); why = "break their momentum"; }
+        p *= Combat.cfg("web-frequency", 1.0) * (0.55 + 0.45 * c.prof.skill) * Math.min(1.3, 0.6 + c.prof.webAff * 0.5) * (0.6 + c.prof.utility * 0.8);
+        if (why == null || c.rng.nextDouble() >= p) return;
+        // where: their feet - or where their feet are about to be
+        Location tl0 = c.target.getLocation();
+        Block b = tl0.clone().add(tv.clone().multiply(3)).getBlock();
+        if (!b.getType().isAir() || !hasSupport(b)) b = tl0.getBlock();
+        if (!b.getType().isAir() || c.me.getLocation().getBlock().equals(b) || !hasSupport(b)) return;   // never itself, never in mid-air
+        if (c.me.getEyeLocation().distance(b.getLocation().add(0.5, 0.3, 0.5)) > 4.6) return;          // block reach
+        final Block spot = b;
+        double lo = Combat.cfg("web-cooldown-min", 4), hi = Math.max(lo, Combat.cfg("web-cooldown-max", 9));
+        webCd = now + (long) ((lo + c.rng.nextDouble() * (hi - lo)) * 20);
+        webBusyUntil = now + 20;
+        c.lowerShield();
+        Gear.hold(inv, slot);                                                       // the switch to the web is visible in its hand
         c.itemSwapUntil = now + 30;
-        final Vector center = new Vector(b.getX() + 0.5, b.getY() + 0.2, b.getZ() + 0.5);
-        later(2 + c.prof.reactionTicks / 4, () -> aimThen(center, 16, () -> {            // it has to LOOK at the spot before placing the web
-            if (!c.me.isValid() || !b.getType().isAir() || !hasSupport(b)) return;
-            b.setType(Material.COBWEB);
+        c.log("WEB (" + why + ") at " + spot.getX() + "," + spot.getY() + "," + spot.getZ() + " dist=" + Combat.fmt(dist));
+        final Vector center = new Vector(spot.getX() + 0.5, spot.getY() + 0.15, spot.getZ() + 0.5);
+        later(1 + c.prof.reactionTicks / 5 + c.rng.nextInt(2), () -> aimThen(center, 12, () -> {   // looks at the spot first
+            if (!c.me.isValid() || !spot.getType().isAir() || !hasSupport(spot)) { c.restoreWeaponLater(2); return; }
+            if (c.me.getInventory().getItemInMainHand().getType() != Material.COBWEB) { c.restoreWeaponLater(2); return; }
+            c.me.swingMainHand();                                                   // right click: the arm swings as it goes down
+            spot.setType(Material.COBWEB);
             Gear.consumeMaterial(c.me.getInventory(), Material.COBWEB);
-            c.me.swingMainHand();
-            sound(b);
-            Cleanup.track(b, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
-            c.restoreWeaponLater(6);
+            sound(spot);
+            Cleanup.track(spot, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
+            if (c.rng.nextDouble() < 0.35) later(2 + c.rng.nextInt(2), () -> { if (c.me.isValid()) c.me.swingMainHand(); });   // a spammy double click, like players do
+            c.restoreWeaponLater(4 + c.rng.nextInt(4));
         }));
     }
 
