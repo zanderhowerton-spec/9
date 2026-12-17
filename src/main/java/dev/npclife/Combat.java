@@ -595,6 +595,14 @@ final class Combat {
     }
 
     /** Nearest member of an enemy team within range (null if none, or this NPC has no team). */
+    /** Its current target, whoever it's taking revenge on, or anyone on a team hostile to its own. */
+    boolean isEnemy(Entity e) {
+        if (e == null || e == me) return false;
+        if (e == target || (e == revenge && now < revengeUntil)) return true;
+        String my = t.team(), ct = NPCLifePlugin.get().teams().teamOf(e);
+        return my != null && ct != null && NPCLifePlugin.get().teams().areHostile(my, ct);
+    }
+
     Entity nearestHostile(double range) {
         String myTeam = t.team();
         if (myTeam == null || me == null) return null;

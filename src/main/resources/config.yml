@@ -67,7 +67,6 @@ combat:
   web-cooldown-max: 9
   web-exchange-chance: 0.18   # chance to web you in a close exchange (other situations - chasing, healing, escaping - are higher)
   no-deaggro: false          # true = NPCs never back off to heal or give up a chase (per army: /npcx army nodeaggro on)
-  unweb-water-chance: 0.4    # opponent stuck in a web (can't be hit through it): chance to water it instead of breaking the bottom web
   retreat-calm-view: 8       # for a while after a retreat, NPCs only fight enemies this close
   simulate-natural-regen: true   # if the server doesn't regenerate NPCs naturally, apply vanilla's hunger/saturation regen rules
   friendly-fire: false

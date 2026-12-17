@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.22.jar
+    mvn package            # -> target/NPCLife-0.9.23.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.22.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.23.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,10 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.23
+- Webs are aimed where the target (player or NPC) will be when the web lands, read from how they've really been moving (reaction, turning and ping included); good NPCs correct at the last moment if you change direction.
+- Water never goes on a web an enemy is stuck in (they break it with the blade instead), and water is never put in place of a web: it's emptied on top of or next to it, flows in and breaks it, then is picked back up.
 
 ## New in 0.9.22
 - Webs like real players: in your path while they back off to heal, at your feet when you run, to stop your heal/escape, before they heal, and now and then in close exchanges (`combat.web-frequency`, `web-cooldown-min/max`, `web-exchange-chance`). They switch to the web, look at the spot, swing and place it (sometimes a double click), then switch back.

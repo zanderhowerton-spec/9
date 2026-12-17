@@ -538,33 +538,88 @@ final class CombatUtil {
         boolean enemyNear = c.target != null && Combat.dist(c.me, c.target) < 9;
         boolean water = Gear.findSlot(inv, Material.WATER_BUCKET) >= 0;
         webBusyUntil = now + 22;
-        if (water && (enemyNear || c.prof.skill > 0.5) && c.rng.nextDouble() < 0.5 + c.prof.skill * 0.45) escapeWithWater();
+        if (water && (enemyNear || c.prof.skill > 0.5) && c.rng.nextDouble() < 0.5 + c.prof.skill * 0.45
+                && !enemyWebbedNear(c.me.getLocation(), 3)) escapeWithWater();         // water would free a webbed enemy too
         else if (hasBlade(inv)) cutWeb();
         // otherwise it just walks out of the web, slowly
     }
 
     private void escapeWithWater() { escapeWithWater(webBlock(c.me)); }
 
+    /** True if an enemy (or its target) is caught in a web near this spot - water there would set them free. */
+    private boolean enemyWebbedNear(Location at, double r) {
+        for (Entity e : at.getWorld().getNearbyEntities(at, r + 1, r + 1, r + 1)) {
+            if (e == c.me || !(e instanceof org.bukkit.entity.LivingEntity) || !c.isEnemy(e)) continue;
+            if (inWeb(e)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Clears a web with water the real way: the water goes in the free space ON TOP of or NEXT TO the web, flows into it and breaks it,
+     * then the water is picked back up. Never when an enemy is stuck in a web there (that would free them) - then it uses the blade.
+     */
     private void escapeWithWater(final Block web) {
         final Player p = c.me;
         final PlayerInventory inv = p.getInventory();
-        if (web == null) return;
+        if (web == null || web.getType() != Material.COBWEB) return;
+        if (enemyWebbedNear(web.getLocation().add(0.5, 0.5, 0.5), 3)) { c.log("WATER skipped: an enemy is stuck in a web there - cutting instead"); cutWeb(web, true); return; }
+        Block spot = null;                                                        // where the water goes: above first (it flows down into the web), then beside
+        Block up = web.getRelative(BlockFace.UP);
+        if (up.getType().isAir() && !occupied(up)) spot = up;
+        if (spot == null)
+            for (BlockFace f : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
+                Block n = web.getRelative(f);
+                if (n.getType().isAir() && n.getRelative(BlockFace.DOWN).getType().isSolid() && !occupied(n)) { spot = n; break; }
+            }
+        if (spot == null && up.getType() == Material.COBWEB && up.getRelative(BlockFace.UP).getType().isAir()) spot = up.getRelative(BlockFace.UP);   // two webs: above both
+        if (spot == null) { cutWeb(web, true); return; }
+        if (c.me.getEyeLocation().distance(spot.getLocation().add(0.5, 0.5, 0.5)) > 4.6) { cutWeb(web, true); return; }
         if (!Gear.holdMaterial(inv, Material.WATER_BUCKET)) return;
-        final Vector center = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5);
-        later(2 + c.rng.nextInt(3), () -> aimThen(center, 16, () -> {            // look at the web, THEN place the water on it
-            if (!p.isValid() || web.getType() != Material.COBWEB) return;
-            web.setType(Material.WATER);                                          // flowing water destroys cobwebs
-            int s2 = Gear.findSlot(inv, Material.WATER_BUCKET);
-            if (s2 >= 0) inv.setItem(s2, new ItemStack(Material.BUCKET));
+        final Block water = spot;
+        final Vector center = new Vector(water.getX() + 0.5, water.getY() + 0.1, water.getZ() + 0.5);
+        later(2 + c.rng.nextInt(3), () -> aimThen(center, 16, () -> {            // look at the spot, THEN empty the bucket there
+            if (!p.isValid() || !water.getType().isAir() || inv.getItemInMainHand().getType() != Material.WATER_BUCKET) { c.restoreWeaponLater(2); return; }
+            if (enemyWebbedNear(web.getLocation().add(0.5, 0.5, 0.5), 3)) { c.restoreWeaponLater(2); return; }   // someone got caught meanwhile
+            water.setType(Material.WATER);
+            inv.setItemInMainHand(new ItemStack(Material.BUCKET));
             p.swingMainHand();
-            web.getWorld().playSound(web.getLocation().add(0.5, 0.5, 0.5), "item.bucket.empty", SoundCategory.BLOCKS, 1f, 1f);
-            later(c.prof.has(0.4) ? 6 : 14, () -> {                              // above beginner: picks the water back up quickly
-                if (web.getType() == Material.WATER) web.setType(Material.AIR);
+            water.getWorld().playSound(water.getLocation().add(0.5, 0.5, 0.5), "item.bucket.empty", SoundCategory.BLOCKS, 1f, 1f);
+            Cleanup.track(water, 20L * 20);
+            // the water flows into the web and breaks it (vanilla does this; if the server doesn't, the same thing happens here)
+            later(7, () -> {
+                for (Block w : new Block[]{web, web.getRelative(BlockFace.UP), web.getRelative(BlockFace.DOWN)}) {
+                    if (w.getType() != Material.COBWEB || !touchesWater(w)) continue;
+                    w.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, w.getLocation().add(0.5, 0.5, 0.5), 15, 0.3, 0.3, 0.3, w.getBlockData());
+                    w.setType(Material.AIR);
+                }
+            });
+            later(c.prof.has(0.4) ? 12 : 20, () -> {                             // picks the water back up once the web is gone
+                if (!p.isValid()) return;
+                if (water.getType() == Material.WATER) {
+                    Vector cc = new Vector(water.getX() + 0.5, water.getY() + 0.5, water.getZ() + 0.5).subtract(p.getEyeLocation().toVector());
+                    if (cc.lengthSquared() > 0.01) { cc.normalize(); c.forceAim(yawOf(cc), pitchOf(cc), 4); }
+                    water.setType(Material.AIR);
+                    p.swingMainHand();
+                    water.getWorld().playSound(water.getLocation().add(0.5, 0.5, 0.5), "item.bucket.fill", SoundCategory.BLOCKS, 1f, 1f);
+                }
                 int b = Gear.findSlot(inv, Material.BUCKET);
                 if (b >= 0) inv.setItem(b, new ItemStack(Material.WATER_BUCKET));
                 c.restoreWeaponLater(2);
             });
         }));
+    }
+
+    private static boolean touchesWater(Block b) {
+        for (BlockFace f : new BlockFace[]{BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST})
+            if (b.getRelative(f).getType() == Material.WATER) return true;
+        return false;
+    }
+
+    private static boolean occupied(Block b) {
+        org.bukkit.util.BoundingBox bb = org.bukkit.util.BoundingBox.of(b);
+        for (Entity e : b.getWorld().getNearbyEntities(bb)) if (e instanceof org.bukkit.entity.LivingEntity) return true;
+        return false;
     }
 
     private void cutWeb() { cutWeb(webBlock(c.me), true); }
@@ -629,8 +684,9 @@ final class CombatUtil {
         boolean blade = hasBlade(inv);
         if (!water && !blade) return;
         webBusyUntil = now + 24;
-        boolean useWater = water && (!blade || c.rng.nextDouble() < Combat.cfg("unweb-water-chance", 0.4));
-        c.log("UNWEB target: " + (useWater ? "water" : "break") + " web at y=" + web.getY());
+        boolean useWater = false;                                                 // never water a web with an enemy in it - the blade breaks it
+        if (!blade) return;
+        c.log("UNWEB target: break web at y=" + web.getY());
         if (useWater) escapeWithWater(web);
         else cutWeb(web, false);
     }
@@ -654,7 +710,7 @@ final class CombatUtil {
         int slot = Gear.findSlot(inv, Material.COBWEB);
         if (slot < 0 || dist < 2.4 || dist > 5.5 || inWeb(c.target) || inWeb(c.me) || !c.visible || Combat.airborne(c.target)) return;
         double tFrac = c.target instanceof org.bukkit.entity.LivingEntity tl ? tl.getHealth() / Math.max(1.0, tl.getMaxHealth()) : 1;
-        Vector tv = c.target.getVelocity().setY(0);
+        Vector tv = c.targetVel();                                               // how it has really been moving (blocks/tick), players and NPCs alike
         Vector toMe = c.me.getLocation().toVector().subtract(c.target.getLocation().toVector()).setY(0);
         boolean theyCome = toMe.lengthSquared() > 0.01 && tv.dot(toMe.clone().normalize()) > 0.08;      // moving towards it
         boolean theyRun = toMe.lengthSquared() > 0.01 && tv.dot(toMe.clone().normalize()) < -0.08;      // moving away
@@ -668,10 +724,10 @@ final class CombatUtil {
         else if (dist < 4.2) { p = Combat.cfg("web-exchange-chance", 0.18); why = "break their momentum"; }
         p *= Combat.cfg("web-frequency", 1.0) * (0.55 + 0.45 * c.prof.skill) * Math.min(1.3, 0.6 + c.prof.webAff * 0.5) * (0.6 + c.prof.utility * 0.8);
         if (why == null || c.rng.nextDouble() >= p) return;
-        // where: their feet - or where their feet are about to be
+        // where: where their feet WILL be by the time the web is down (reaction + turning + ping), read from how they've been moving
         Location tl0 = c.target.getLocation();
-        Block b = tl0.clone().add(tv.clone().multiply(3)).getBlock();
-        if (!b.getType().isAir() || !hasSupport(b)) b = tl0.getBlock();
+        Block b = predictFeet(tl0, tv, 3 + c.prof.reactionTicks / 5 + c.pingTicks());
+        if (b == null) b = tl0.getBlock();
         if (!b.getType().isAir() || c.me.getLocation().getBlock().equals(b) || !hasSupport(b)) return;   // never itself, never in mid-air
         if (c.me.getEyeLocation().distance(b.getLocation().add(0.5, 0.3, 0.5)) > 4.6) return;          // block reach
         final Block spot = b;
@@ -684,16 +740,37 @@ final class CombatUtil {
         c.log("WEB (" + why + ") at " + spot.getX() + "," + spot.getY() + "," + spot.getZ() + " dist=" + Combat.fmt(dist));
         final Vector center = new Vector(spot.getX() + 0.5, spot.getY() + 0.15, spot.getZ() + 0.5);
         later(1 + c.prof.reactionTicks / 5 + c.rng.nextInt(2), () -> aimThen(center, 12, () -> {   // looks at the spot first
-            if (!c.me.isValid() || !spot.getType().isAir() || !hasSupport(spot)) { c.restoreWeaponLater(2); return; }
-            if (c.me.getInventory().getItemInMainHand().getType() != Material.COBWEB) { c.restoreWeaponLater(2); return; }
+            if (!c.me.isValid() || c.target == null || c.me.getInventory().getItemInMainHand().getType() != Material.COBWEB) { c.restoreWeaponLater(2); return; }
+            Block put = spot;
+            if (c.prof.skill >= 0.5) {                                              // a good player corrects at the last moment if they changed direction
+                Block now2 = predictFeet(c.target.getLocation(), c.targetVel(), 1 + c.pingTicks());
+                if (now2 != null && !now2.equals(spot) && now2.getLocation().add(0.5, 0.5, 0.5).distance(spot.getLocation().add(0.5, 0.5, 0.5)) <= 1.5
+                        && c.me.getEyeLocation().distance(now2.getLocation().add(0.5, 0.3, 0.5)) <= 4.6 && !c.me.getLocation().getBlock().equals(now2)) put = now2;
+            }
+            if (!put.getType().isAir() || !hasSupport(put)) { c.restoreWeaponLater(2); return; }
             c.me.swingMainHand();                                                   // right click: the arm swings as it goes down
-            spot.setType(Material.COBWEB);
+            put.setType(Material.COBWEB);
             Gear.consumeMaterial(c.me.getInventory(), Material.COBWEB);
-            sound(spot);
-            Cleanup.track(spot, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
+            sound(put);
+            Cleanup.track(put, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
             if (c.rng.nextDouble() < 0.35) later(2 + c.rng.nextInt(2), () -> { if (c.me.isValid()) c.me.swingMainHand(); });   // a spammy double click, like players do
             c.restoreWeaponLater(4 + c.rng.nextInt(4));
         }));
+    }
+
+    /**
+     * The block their feet will be in after `ticks`, from their real movement - skilled NPCs read it well, others less so.
+     * Follows steps up/down; null if there's nowhere a web could go.
+     */
+    private Block predictFeet(Location from, Vector vel, int ticks) {
+        double lead = ticks * (0.45 + 0.55 * c.prof.skill);
+        double err = (1 - c.prof.skill) * 0.6;
+        Location at = from.clone().add(vel.getX() * lead + (c.rng.nextDouble() - 0.5) * err, 0, vel.getZ() * lead + (c.rng.nextDouble() - 0.5) * err);
+        for (int dy : new int[]{0, 1, -1}) {
+            Block b = at.clone().add(0, dy, 0).getBlock();
+            if (b.getType().isAir() && hasSupport(b)) return b;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ wind charges
