@@ -62,6 +62,7 @@ combat:
   ping-ms: 20                # simulated ping: the NPC's swings and reactions arrive this much later on average (0 = none)
   potion-throw-volume: 0.2   # NPC splash-potion throw sound (vanilla is 0.5)
   potion-break-volume: 1.6   # extra glass-break sound when an NPC's potion lands (0 = only vanilla's)
+  look-leeway: 0.1           # NPCs must be looking at you to hit: how far (blocks) the look ray may pass beside your hitbox
   web-frequency: 1.0          # how readily NPCs web you (2 = twice as keen, 0 = never)
   web-cooldown-min: 4         # seconds between one NPC's webs (random between min and max) - often, never every second
   web-cooldown-max: 9
@@ -106,6 +107,7 @@ wander:
   radius: 20                 # how far from their group's middle they roam (radius= overrides)
   busy: normal               # calm | normal | busy (busy= overrides)
 
+water-escape: true           # in a river / lake / pool of 4x4+, getting out of the water comes first
 npcs-use-portals: false      # NPCs never walk into portals; this also cancels any portal trip if one gets pushed in
 
 # ---- retreat (/npcx army retreat) ----

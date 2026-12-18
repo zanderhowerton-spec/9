@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.23.jar
+    mvn package            # -> target/NPCLife-0.9.24.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.23.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.24.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,11 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.24
+- NPCs have to be looking at you to hit you (their look ray must hit your hitbox; a hit that isn't is cancelled) - `combat.look-leeway`.
+- No shield while backing off or running away.
+- In a river, lake or any pool of 4x4+ water, getting out comes first: they swim to the nearest dry land and climb out (`water-escape`).
 
 ## New in 0.9.23
 - Webs are aimed where the target (player or NPC) will be when the web lands, read from how they've really been moving (reaction, turning and ping included); good NPCs correct at the last moment if you change direction.

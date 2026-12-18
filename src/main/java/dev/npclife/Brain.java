@@ -88,6 +88,7 @@ final class Brain {
     private final Combat combat;
     private final SprintJumper jumper = new SprintJumper();
     final HoleEscape escape = new HoleEscape(this);
+    final WaterEscape water = new WaterEscape(this);
     boolean eatManaged;
     private long launchedUntil;
     private int floatStops;
@@ -234,6 +235,7 @@ final class Brain {
             Entity tg = combat.target;
             boolean fightFar = tg != null && tg.isValid() && tg.getWorld() == e.getWorld() && tg.getLocation().distance(e.getLocation()) > 4;
             Location goal = fightFar ? tg.getLocation() : lastNavGoal;
+            if (water.tick(pe, now)) return;                                         // in a river / lake: get out first
             if (escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
         }
         if (combat.tick(now, e)) return;                      // fighting (or a combat emergency): combat owns this NPC
@@ -1060,7 +1062,7 @@ final class Brain {
 
     boolean hungry() { return satiety >= 0 && satiety <= NPCLifePlugin.get().getConfig().getDouble("eat-below", 6); }
     boolean eatingNow() { return eating; }
-    boolean escaping() { return escape.active(); }
+    boolean escaping() { return escape.active() || water.active(); }
 
     // ---------------------------------------------------------------- stuck-in-the-air watchdog
     /**

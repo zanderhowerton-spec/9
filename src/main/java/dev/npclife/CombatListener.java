@@ -64,6 +64,8 @@ final class CombatListener implements Listener {
         TeamManager tm = NPCLifePlugin.get().teams();
         Combat attacker = Combat.of(damager);
         if (attacker != null && e.getDamager() == damager && !Los.clearForAttack(damager, e.getEntity())) { e.setCancelled(true); return; }   // not through webs / blocks
+        if (attacker != null && e.getDamager() == damager && e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
+                && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you
         if (attacker != null && !Combat.cfgB("friendly-fire", false)) {          // army never hurts its own team
             String dt = tm.teamOf(damager), vt = tm.teamOf(e.getEntity());
             if (dt != null && dt.equalsIgnoreCase(vt)) { e.setCancelled(true); return; }

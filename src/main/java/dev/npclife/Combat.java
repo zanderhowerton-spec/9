@@ -129,6 +129,23 @@ final class Combat {
         return n.getOrAddTrait(LifeTrait.class).brain().combat();
     }
 
+    /** Is its crosshair on the entity (its look ray hits the hitbox, a hair of leeway), within range? */
+    boolean lookingAt(Entity e, double range) {
+        return lookRayHits(me.getEyeLocation().toVector(), dirOf(yaw, pitch), e, range)
+                || lookRayHits(me.getEyeLocation().toVector(), me.getEyeLocation().getDirection(), e, range);
+    }
+
+    static boolean lookRayHits(Vector eye, Vector dir, Entity e, double range) {
+        BoundingBox bb = e.getBoundingBox().clone().expand(cfg("look-leeway", 0.1));
+        if (bb.contains(eye)) return true;
+        return bb.rayTrace(eye, dir.clone().normalize(), range) != null;
+    }
+
+    /** Backing off / turning its back: a shield doesn't go up then. */
+    boolean fleeing() {
+        return state == State.RETREAT || (state == State.HEAL && !t.noDeaggro()) || faceAwaySince >= 0;
+    }
+
     static Vector dirOf(float yaw, float pitch) {
         double yr = Math.toRadians(yaw), pr = Math.toRadians(pitch);
         return new Vector(-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr));
@@ -506,6 +523,7 @@ final class Combat {
             return;
         }
         if (!inRange || d < Weapons.minReach(k)) return;
+        if (!lookingAt(target, lim + 0.3)) return;                                  // it has to be looking at you to hit you
 
         // Crit chain: a sword recharges in about one jump, so skilled players jump every swing and hit on the way down.
         // Against someone stuck in a web (crit web) or after a wind-charge launch they do it every time.
@@ -669,8 +687,9 @@ final class Combat {
         int cooldown = me.getCooldown(Material.SHIELD);
         if (cooldown > 0) shieldDisabledUntil = Math.max(shieldDisabledUntil, now + cooldown);      // a disabled shield stays down until the cooldown ends
         boolean has = Gear.offhandIs(me.getInventory(), Material.SHIELD) && now >= shieldDisabledUntil && !util.usingItem();
-        if (shieldUp && (now >= shieldUntil || !has)) lowerShield();
+        if (shieldUp && (now >= shieldUntil || !has || fleeing())) lowerShield();
         if (!has) return;
+        if (fleeing()) { shieldReactAt = 0; return; }                                 // running away: arms swinging, no shield
         if (shieldReactAt > 0 && now >= shieldReactAt) {
             shieldReactAt = 0;
             if (!shieldUp && now >= shieldNextAllowed) raiseShield(shieldReactHold);
@@ -692,10 +711,6 @@ final class Combat {
                 shieldReactAt = now + prof.reactionTicks / 2 + rng.nextInt(3);
                 shieldReactHold = 8 + rng.nextInt(14);
             }
-        }
-        if (!shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && (state == State.RETREAT || state == State.HEAL) && dist < 5 && rng.nextDouble() < 0.04 * prof.shieldUse) {
-            shieldReactAt = now + prof.reactionTicks;
-            shieldReactHold = 12 + rng.nextInt(16);
         }
     }
 
@@ -733,6 +748,7 @@ final class Combat {
 
     void raiseShield(int hold) {
         if (now < shieldDisabledUntil || me.getCooldown(Material.SHIELD) > 0) return;     // simulated shield cooldown: can't be raised
+        if (fleeing() || brain.water.active()) return;                                 // never while running off or swimming out
         log("SHIELD up for " + hold + " ticks");
         shieldUp = true;
         shieldUntil = now + hold;
