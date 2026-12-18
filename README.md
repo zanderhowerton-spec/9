@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.24.jar
+    mvn package            # -> target/NPCLife-0.9.25.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.24.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.25.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,11 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.25
+- Public API for other plugins: `dev.npclife.NPCLifeAPI` (team of a player or NPC, team members, NPC counts, create/delete teams, join/leave, enemies). Used by the LifeTeams add-on (in the `LifeTeams/` folder), which stops teammates - players and NPCs - from hurting each other.
+- An NPC stops fighting someone the moment they join its team (before, it kept chasing them).
+- No error on shutdown when Citizens is missing or failed to load.
 
 ## New in 0.9.24
 - NPCs have to be looking at you to hit you (their look ray must hit your hitbox; a hit that isn't is cancelled) - `combat.look-leeway`.

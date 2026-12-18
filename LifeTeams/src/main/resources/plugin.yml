@@ -1,0 +1,24 @@
+name: LifeTeams
+version: ${project.version}
+main: dev.lifeteams.LifeTeamsPlugin
+api-version: '1.21'
+depend: [NPCLife]
+description: Teams for players and NPCLife NPCs - teammates can't hurt each other
+commands:
+  teams:
+    description: Make, join and manage teams
+    aliases: [lteams]
+    usage: /teams help
+permissions:
+  lifeteams.use:
+    description: List, join and leave teams, and run your own team
+    default: true
+  lifeteams.create:
+    description: Create a team
+    default: true
+  lifeteams.admin:
+    description: Manage every team, add or remove anyone, set enemies, bypass
+    default: op
+    children:
+      lifeteams.use: true
+      lifeteams.create: true

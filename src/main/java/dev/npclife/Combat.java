@@ -306,6 +306,8 @@ final class Combat {
         if (target == null) return;
         if (!target.isValid() || target.isDead() || target.getWorld() != me.getWorld()) { dropTarget(); return; }
         if (target instanceof Player pl && !isNpc(pl) && !pl.isOnline()) { dropTarget(); return; }
+        String myTeam = t.team();                                                // it joined our team meanwhile (e.g. /teams join): stop fighting it
+        if (myTeam != null && myTeam.equalsIgnoreCase(NPCLifePlugin.get().teams().teamOf(target))) { dropTarget(); return; }
         if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target); }
         if (visible) { lastSeenTarget = now; lastKnown = target.getLocation().clone(); }
         if (!t.noDeaggro() && (dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil

@@ -1,0 +1,25 @@
+# LifeTeams - teammates can't hurt each other.
+# The teams are NPCLife's own teams: the same ones as /npcx team ... and /npcx army spawn ... team=<name>.
+# A player and an NPC on the same team are teammates.
+
+# Which hits between teammates are blocked (true = blocked).
+protect:
+  player-hits-npc: true      # you can't hurt NPCs on your own team
+  player-hits-player: true   # players on the same team can't hurt each other
+  npc-hits-player: true      # NPCs can't hurt players on their own team (stray arrows, splash potions, explosions)
+  npc-hits-npc: true         # NPCs can't hurt NPCs on their own team
+
+# What counts as a hit. Each one that is true is blocked between teammates too.
+also-block:
+  projectiles: true          # arrows, tridents, snowballs, wind charges, fireballs, firework rockets
+  harmful-potions: true      # harmful splash and lingering potions skip teammates; healing ones still work on them
+  fire: true                 # fire aspect and flame arrows don't set teammates on fire
+  explosions: true           # TNT lit by a teammate doesn't hurt you
+  pets: true                 # tamed wolves, cats and parrots belong to their owner's team: they won't attack teammates, and teammates can't hurt them
+  fishing-rod: true          # teammates can't hook and pull each other
+
+# Action-bar message when you hit a teammate. <name> = who you hit, <team> = the team. Leave empty for no message.
+blocked-message: "<yellow><name> is on your team</yellow>"
+
+# Minutes an invite stays valid.
+invite-minutes: 5

@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 final class DataSafety {
     private final NPCLifePlugin plugin;
     private BukkitTask task;
+    private boolean started;
 
     DataSafety(NPCLifePlugin plugin) { this.plugin = plugin; }
 
@@ -88,6 +89,7 @@ final class DataSafety {
 
     /** Call once the trait is registered. Restores lost NPCLife data and starts the periodic saves. */
     void start() {
+        started = true;
         Bukkit.getScheduler().runTaskLater(plugin, this::restore, 60L);          // after Citizens has loaded its NPCs
         long every = 20L * 60 * Math.max(1, plugin.getConfig().getLong("autosave-minutes", 5));
         task = Bukkit.getScheduler().runTaskTimer(plugin, this::saveAll, every, every);
@@ -95,7 +97,7 @@ final class DataSafety {
 
     void stop() {
         if (task != null) task.cancel();
-        saveAll();
+        if (started) saveAll();                                                 // not if NPCLife never got going (e.g. Citizens missing)
     }
 
     /** Writes the backup copy of every NPC's NPCLife data and asks Citizens to save. */
