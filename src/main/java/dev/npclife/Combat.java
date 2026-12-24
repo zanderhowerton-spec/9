@@ -138,7 +138,9 @@ final class Combat {
     static boolean lookRayHits(Vector eye, Vector dir, Entity e, double range) {
         BoundingBox bb = e.getBoundingBox().clone().expand(cfg("look-leeway", 0.1));
         if (bb.contains(eye)) return true;
-        return bb.rayTrace(eye, dir.clone().normalize(), range) != null;
+        org.bukkit.util.RayTraceResult hit = bb.rayTrace(eye, dir.clone().normalize(), range);
+        if (hit == null) return false;
+        return !CombatUtil.inWeb(e) || Los.clearLine(e.getWorld(), eye, hit.getHitPosition());   // in a web: the crosshair must be on the part that sticks out
     }
 
     /** Backing off / turning its back: a shield doesn't go up then. */
@@ -434,7 +436,12 @@ final class Combat {
         else {
             Vector at;
             if (visible || lastKnown == null) {
-                at = lagged(prof.reactionTicks + pingTicks()).clone().add(new Vector(0, target.getHeight() * 0.62, 0));
+                double h = target.getHeight() * 0.62;
+                if (CombatUtil.inWeb(target) && dist(me, target) < 7) {             // web at their feet: aim at the part that sticks out of it
+                    Vector open = Los.attackPoint(me, target);
+                    if (open != null) h = open.getY() - target.getLocation().getY();
+                }
+                at = lagged(prof.reactionTicks + pingTicks()).clone().add(new Vector(0, h, 0));
                 if (prof.elite) at.add(targetVel().multiply(prof.reactionTicks + 1));      // apex leads the target perfectly
             }
             else at = lastKnown.toVector().add(new Vector(0, 1.0, 0));

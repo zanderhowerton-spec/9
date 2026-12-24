@@ -235,6 +235,7 @@ final class Brain {
             Entity tg = combat.target;
             boolean fightFar = tg != null && tg.isValid() && tg.getWorld() == e.getWorld() && tg.getLocation().distance(e.getLocation()) > 4;
             Location goal = fightFar ? tg.getLocation() : lastNavGoal;
+            pickupTick(pe);
             if (water.tick(pe, now)) return;                                         // in a river / lake: get out first
             if (escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
         }
@@ -1119,6 +1120,22 @@ final class Brain {
         if (nav().isNavigating() && h > 2.5) nav().cancelNavigation();       // a navigation stuck pulling it up: drop it, it re-paths
         floatStops++;
         combat.log("FLOAT stopped: rising " + Combat.fmt(h) + " blocks above the ground with nothing launching it");
+    }
+
+    /** Picks up items lying at its feet, like a player walking over them - only as much as still fits in its inventory. */
+    private void pickupTick(Player p) {
+        if (now % 5 != t.getNPC().getId() % 5 || p.isDead() || !NPCLifePlugin.get().getConfig().getBoolean("pickup-items", true)) return;
+        for (Entity near : p.getNearbyEntities(1.0, 0.5, 1.0)) {
+            if (!(near instanceof org.bukkit.entity.Item it) || !it.isValid() || it.getPickupDelay() > 0 || !it.canPlayerPickup()) continue;
+            if (it.getOwner() != null && !it.getOwner().equals(p.getUniqueId())) continue;
+            ItemStack st = it.getItemStack();
+            int had = st.getAmount(), left = 0;
+            for (ItemStack rest : p.getInventory().addItem(st.clone()).values()) left += rest.getAmount();
+            if (left >= had) continue;                                           // full: leave it on the ground
+            p.playPickupItemAnimation(it, had - left);
+            if (left == 0) it.remove();
+            else { ItemStack r = st.clone(); r.setAmount(left); it.setItemStack(r); }
+        }
     }
 
     private long portalCheckAt, portalLogAt;

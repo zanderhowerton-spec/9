@@ -381,7 +381,17 @@ final class CombatUtil {
     }
 
     // ------------------------------------------------------------------ totem / offhand
-    void afterPop() { offhandNext = c.now + c.prof.reactionTicks; lastOffhandSwap = c.now - 100; }
+    /** After a pop: nobody has the next totem up instantly. It takes a moment (longer for weaker players), then a visible swap. */
+    void afterPop() {
+        double lo = Combat.cfg("retotem-min", 0.6), hi = Math.max(lo, Combat.cfg("retotem-max", 1.4));
+        double sec = lo + c.rng.nextDouble() * (hi - lo) + (1 - c.prof.skill) * Combat.cfg("retotem-low-skill-extra", 1.0);
+        offhandNext = plugin().brains().now() + Math.round(sec * 20);
+        lastOffhandSwap = offhandNext - 100;
+        offSwapId++;                                                              // cancels a swap that was already under way
+        c.log("RETOTEM in " + Combat.fmt(sec) + "s");
+    }
+
+    private int offSwapId;
 
     private void offhandTick() {
         long now = c.now;
@@ -402,17 +412,36 @@ final class CombatUtil {
         if (slot < 0) return;
         lastOffhandSwap = now;
         if (c.rng.nextDouble() < c.prof.mistake * 0.5) return;                    // forgot / got it wrong this time, tries again later
-        if (want != Material.SHIELD) c.lowerShield();
-        later(c.prof.elite ? 1 + c.rng.nextInt(3) : c.prof.has(0.75) ? 2 + c.rng.nextInt(4) : c.prof.reactionTicks + c.rng.nextInt(8), () -> {   // swapping takes a moment; top players re-totem almost instantly
-            if (!c.me.isValid()) return;
-            PlayerInventory i2 = c.me.getInventory();
-            ItemStack a = i2.getItem(slot);
-            if (Gear.isAir(a) || a.getType() != want) return;
-            ItemStack old = i2.getItemInOffHand();
-            i2.setItem(slot, Gear.isAir(old) ? null : old);
-            i2.setItemInOffHand(a);
+        // Like a player: scroll to the item so it's in the main hand, press F (swap hands), scroll back to the weapon.
+        final int id = ++offSwapId;
+        int think = c.prof.elite ? 1 + c.rng.nextInt(3) : c.prof.has(0.75) ? 2 + c.rng.nextInt(4) : c.prof.reactionTicks + c.rng.nextInt(8);
+        if (slot > 8) think += 5 + c.rng.nextInt(6);                              // not on the hotbar: has to open the inventory first
+        later(think, () -> {
+            if (id != offSwapId || !c.me.isValid()) return;
+            if (usingItem() || throwing() || webBusyUntil > c.now || pickupAt > 0) { retryOffhand(); return; }   // hands are busy
+            final PlayerInventory i2 = c.me.getInventory();
+            int s2 = Gear.findSlot(i2, want);
+            if (s2 < 0) return;
+            final int before = i2.getHeldItemSlot();
+            c.lowerShield();
+            Gear.hold(i2, s2);                                                    // now everyone can see it in the main hand
+            int show = c.prof.elite ? 2 + c.rng.nextInt(2) : c.prof.has(0.75) ? 3 + c.rng.nextInt(2) : 4 + c.rng.nextInt(5);
+            c.itemSwapUntil = c.now + show + 4;
+            webBusyUntil = Math.max(webBusyUntil, c.now + show + 1);
+            later(show, () -> {
+                if (id != offSwapId || !c.me.isValid()) return;
+                ItemStack main = i2.getItemInMainHand(), old = i2.getItemInOffHand();
+                if (main.getType() != want) { retryOffhand(); return; }           // switched to something else meanwhile
+                i2.setItemInMainHand(Gear.isAir(old) ? new ItemStack(Material.AIR) : old);
+                i2.setItemInOffHand(main);
+                c.log("OFFHAND " + want);
+                if (c.target != null) c.restoreWeaponLater(1 + c.rng.nextInt(2));
+                else later(2, () -> { if (c.me.isValid() && !usingItem()) i2.setHeldItemSlot(before); });
+            });
         });
     }
+
+    private void retryOffhand() { lastOffhandSwap = c.now - 100; offhandNext = c.now + 5; }
 
     // ------------------------------------------------------------------ falling: water bucket clutch / wind cushion
     private GroundInfo scanGround(Player p, int max) {
@@ -590,8 +619,7 @@ final class CombatUtil {
             later(7, () -> {
                 for (Block w : new Block[]{web, web.getRelative(BlockFace.UP), web.getRelative(BlockFace.DOWN)}) {
                     if (w.getType() != Material.COBWEB || !touchesWater(w)) continue;
-                    w.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, w.getLocation().add(0.5, 0.5, 0.5), 15, 0.3, 0.3, 0.3, w.getBlockData());
-                    w.setType(Material.AIR);
+                    breakWeb(w);
                 }
             });
             later(c.prof.has(0.4) ? 12 : 20, () -> {                             // picks the water back up once the web is gone
@@ -608,6 +636,16 @@ final class CombatUtil {
                 c.restoreWeaponLater(2);
             });
         }));
+    }
+
+    /** Breaks a web like vanilla does with a sword or flowing water: particles, sound, and one piece of string drops. */
+    private static void breakWeb(Block web) {
+        if (web.getType() != Material.COBWEB) return;
+        Location mid = web.getLocation().add(0.5, 0.5, 0.5);
+        web.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, mid, 20, 0.3, 0.3, 0.3, web.getBlockData());
+        web.getWorld().playSound(mid, "block.wool.break", SoundCategory.BLOCKS, 1f, 0.8f);
+        web.setType(Material.AIR);
+        if (Combat.cfgB("web-drops-string", true)) web.getWorld().dropItemNaturally(mid, new ItemStack(Material.STRING, 1));
     }
 
     private static boolean touchesWater(Block b) {
@@ -640,13 +678,11 @@ final class CombatUtil {
         later(total, () -> {
             if (!c.me.isValid()) return;
             if (web.getType() == Material.COBWEB) {
-                web.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, web.getLocation().add(0.5, 0.5, 0.5), 20, 0.3, 0.3, 0.3, web.getBlockData());
-                web.getWorld().playSound(web.getLocation().add(0.5, 0.5, 0.5), "block.wool.break", SoundCategory.BLOCKS, 1f, 0.8f);
-                web.setType(Material.AIR);
+                breakWeb(web);
                 c.me.swingMainHand();
             }
             Block up = web.getRelative(BlockFace.UP);
-            if (alsoAbove && up.getType() == Material.COBWEB) up.setType(Material.AIR);
+            if (alsoAbove && up.getType() == Material.COBWEB) breakWeb(up);
             c.restoreWeaponLater(2);
         });
     }
@@ -673,6 +709,7 @@ final class CombatUtil {
     void unwebTarget(double dist) {
         long now = c.now;
         if (c.target == null || now < unwebCd || now < webBusyUntil || healing || throwing() || c.shieldUp) return;
+        if (!Los.bubbled(c.target)) return;                                       // part of them sticks out: leave the web, they stay trapped, hit that part
         Block web = lowestWeb(c.target, c.me.getEyeLocation());
         if (web == null) return;
         Location center = web.getLocation().add(0.5, 0.5, 0.5);
@@ -748,6 +785,7 @@ final class CombatUtil {
                         && c.me.getEyeLocation().distance(now2.getLocation().add(0.5, 0.3, 0.5)) <= 4.6 && !c.me.getLocation().getBlock().equals(now2)) put = now2;
             }
             if (!put.getType().isAir() || !hasSupport(put)) { c.restoreWeaponLater(2); return; }
+            if (inWeb(c.target)) { c.restoreWeaponLater(2); return; }                // a teammate just webbed them: a second web on top would only protect them
             c.me.swingMainHand();                                                   // right click: the arm swings as it goes down
             put.setType(Material.COBWEB);
             Gear.consumeMaterial(c.me.getInventory(), Material.COBWEB);
