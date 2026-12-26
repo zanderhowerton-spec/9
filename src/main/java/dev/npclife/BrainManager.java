@@ -101,6 +101,22 @@ final class BrainManager {
         }
     }
 
+    /** A teammate that is still really on an enemy: first choice one on the same target, else the nearest enemy within range. Null if none. */
+    Combat teammateOnTarget(Combat self, double range) {
+        if (self.me == null || self.t.team() == null) return null;
+        Combat best = null;
+        double bestD = range;
+        for (LifeTrait o : traits) {
+            if (o == self.t || !sameTeam(self.t, o) || !o.getNPC().isSpawned() || !o.combatOn()) continue;
+            Combat c = o.brain().combat();
+            if (!c.holdsAggro(tick) || c.target == self.me || c.target.getWorld() != self.me.getWorld()) continue;
+            if (c.target == self.target) return c;                                // same enemy: no distance limit
+            double d = c.target.getLocation().distance(self.me.getLocation());
+            if (d < bestD && !self.sameTeamAs(c.target)) { bestD = d; best = c; }
+        }
+        return best;
+    }
+
     int attackersOf(Entity target, Combat self) {
         int n = 0;
         for (LifeTrait o : traits) { Combat c = o.brain().combat(); if (c != self && c.target == target && c.state == Combat.State.ENGAGE) n++; }

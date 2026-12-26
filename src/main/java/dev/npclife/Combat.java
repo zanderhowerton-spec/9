@@ -287,6 +287,7 @@ final class Combat {
     private State farDecision(double dist, double frac) {
         if (now < alertUntil || t.noDeaggro()) return State.PURSUE;        // called to arms / never de-aggros: nobody gives up
         if (now < decisionUntil && (state == State.PURSUE || state == State.HOLD)) return state;
+        if (stayWithTeam()) { decisionUntil = now + 20; return State.PURSUE; }   // a teammate is still on someone: nobody turns back
         if (dist > prof.chaseLimit * 1.15 || (!visible && now - lastSeenTarget > prof.patienceTicks)) { giveUp(); return State.IDLE; }
         double chase = prof.aggression * 0.5 + confidence * 0.3 + (frac > 0.6 ? 0.1 : 0) + util.alliesNear() * 0.05
                 - (dist / prof.chaseLimit) * 0.45 - (frac < 0.35 ? 0.3 : 0) + (rng.nextDouble() - 0.5) * 0.25;
@@ -313,7 +314,53 @@ final class Combat {
         if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target); }
         if (visible) { lastSeenTarget = now; lastKnown = target.getLocation().clone(); }
         if (!t.noDeaggro() && (dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil
-                && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100) giveUp();   // never drop a fight it just disengaged from
+                && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100 && !stayWithTeam()) giveUp();   // never drop a fight it just disengaged from
+    }
+
+    /**
+     * Still really on its target - by itself, not just because a teammate is. Only these soldiers keep the rest of the team in the
+     * fight; if everyone could keep everyone else going, no chase would ever end.
+     */
+    boolean holdsAggro(long tick) {
+        if (target == null || prof == null || me == null || suppressed || state == State.IDLE || !me.isValid() || me.isDead()) return false;
+        if (!target.isValid() || target.isDead() || target.getWorld() != me.getWorld()) return false;
+        if (t.noDeaggro() || tick < alertUntil) return true;
+        if (tick - lastHitTick < 100 || tick - lastHurtTick < 100) return true;
+        return dist(me, target) <= prof.chaseLimit * 1.15 && (visible || tick - lastSeenTarget <= prof.patienceTicks);
+    }
+
+    boolean sameTeamAs(Entity e) {
+        return t.team() != null && t.team().equalsIgnoreCase(NPCLifePlugin.get().teams().teamOf(e));
+    }
+
+    private long teamCheckAt;
+    private boolean teamStays;
+
+    /** Too far away / lost sight: stays in the fight as long as at least one teammate is still on someone (combat.team-keeps-aggro). */
+    private boolean stayWithTeam() {
+        if (!cfgB("team-keeps-aggro", true) || now < calmUntil) return false;
+        if (now < teamCheckAt) return teamStays;
+        teamCheckAt = now + 10;
+        Combat mate = NPCLifePlugin.get().brains().teammateOnTarget(this, cfg("team-aggro-range", 300));
+        boolean was = teamStays;
+        teamStays = mate != null;
+        if (mate == null) return false;
+        if (mate.target != target) switchTo(mate.target);                         // its own enemy got away: help with the one a teammate is on
+        if (mate.visible) lastKnown = target.getLocation().clone();               // the teammate can see them and calls it out
+        if (!was) log("STAYS IN THE FIGHT: a teammate is still on " + target.getName());
+        return true;
+    }
+
+    private void switchTo(Entity v) {
+        target = v;
+        chaseDecided = false; chasePearlUsed = false;
+        ringCount = 0;
+        lastSeenTarget = now;
+        lastKnown = v.getLocation().clone();
+        visible = Los.sees(me, v);
+        visAt = now;
+        tokenHeld = false;
+        lastPathTick = -100;
     }
 
     private void pickTarget() {
@@ -894,6 +941,12 @@ final class Combat {
         if (now >= navAt || !nav.isNavigating()) {
             navAt = now + 8 + rng.nextInt(8);
             Location goal = goal0;
+            double whole = me.getLocation().distance(goal0);
+            if (whole > 90 && !Ground.underground(me.getLocation())) {           // very far: run there in stretches, one huge path often can't be found
+                double f = 60 / whole, mx = me.getLocation().getX() + (goal0.getX() - me.getLocation().getX()) * f, mz = me.getLocation().getZ() + (goal0.getZ() - me.getLocation().getZ()) * f;
+                Location leg = Ground.safe(goal0.getWorld(), mx, mz, me.getLocation().getBlockY(), false);
+                if (leg != null) { goal0 = leg; goal = leg; }
+            }
             if (spread && me.getLocation().distance(goal0) > 7) {               // everyone takes their own line: spread out instead of queueing up
                 double ang = NPCLifePlugin.get().brains().slotAngle(this) + prof.pathBias + pathFlip;
                 boolean cave = Ground.underground(me.getLocation()) || Ground.underground(goal0);
