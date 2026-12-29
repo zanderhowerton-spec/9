@@ -553,7 +553,7 @@ final class CombatUtil {
     }
 
     private boolean hasBlade(PlayerInventory inv) {
-        return Weapons.bestSlot(inv, Weapons.Kind.SWORD) >= 0 || Weapons.bestSlot(inv, Weapons.Kind.AXE) >= 0 || Gear.findSlot(inv, Material.SHEARS) >= 0;
+        return Weapons.bestSlot(inv, Weapons.Kind.SWORD) >= 0;                    // only a sword cuts a web quickly
     }
 
     private void webTick() {
@@ -619,7 +619,7 @@ final class CombatUtil {
             later(7, () -> {
                 for (Block w : new Block[]{web, web.getRelative(BlockFace.UP), web.getRelative(BlockFace.DOWN)}) {
                     if (w.getType() != Material.COBWEB || !touchesWater(w)) continue;
-                    breakWeb(w);
+                    breakWeb(w, false);
                 }
             });
             later(c.prof.has(0.4) ? 12 : 20, () -> {                             // picks the water back up once the web is gone
@@ -638,14 +638,15 @@ final class CombatUtil {
         }));
     }
 
-    /** Breaks a web like vanilla does with a sword or flowing water: particles, sound, and one piece of string drops. */
-    private static void breakWeb(Block web) {
+    /**
+     * Breaks a web like vanilla: one string drops. Cut with a sword it's the real block-break effect (the game's own cobweb break
+     * sound and particles, the same as when a player mines it). Washed away by water it's silent, as in vanilla.
+     */
+    private static void breakWeb(Block web, boolean sword) {
         if (web.getType() != Material.COBWEB) return;
-        Location mid = web.getLocation().add(0.5, 0.5, 0.5);
-        web.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, mid, 20, 0.3, 0.3, 0.3, web.getBlockData());
-        web.getWorld().playSound(mid, "block.wool.break", SoundCategory.BLOCKS, 1f, 0.8f);
+        if (sword) web.getWorld().playEffect(web.getLocation(), org.bukkit.Effect.STEP_SOUND, Material.COBWEB);
         web.setType(Material.AIR);
-        if (Combat.cfgB("web-drops-string", true)) web.getWorld().dropItemNaturally(mid, new ItemStack(Material.STRING, 1));
+        if (Combat.cfgB("web-drops-string", true)) web.getWorld().dropItemNaturally(web.getLocation().add(0.5, 0.5, 0.5), new ItemStack(Material.STRING, 1));
     }
 
     private static boolean touchesWater(Block b) {
@@ -666,9 +667,8 @@ final class CombatUtil {
         if (web == null) return;
         PlayerInventory inv = inv();
         int blade = Weapons.bestSlot(inv, Weapons.Kind.SWORD);
-        if (blade < 0) blade = Weapons.bestSlot(inv, Weapons.Kind.AXE);
-        if (blade < 0) blade = Gear.findSlot(inv, Material.SHEARS);
-        if (blade >= 0) Gear.hold(inv, blade);
+        if (blade < 0) return;                                                    // no sword: can't cut it
+        Gear.hold(inv, blade);
         final int total = 10 + c.rng.nextInt(7);
         c.itemSwapUntil = c.now + total + 6;
         Vector d = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5).subtract(c.me.getEyeLocation().toVector());
@@ -677,12 +677,13 @@ final class CombatUtil {
             later(tick, () -> { if (c.me.isValid() && web.getType() == Material.COBWEB) c.me.swingMainHand(); });   // swings the blade at it
         later(total, () -> {
             if (!c.me.isValid()) return;
+            if (Weapons.kind(c.me.getInventory().getItemInMainHand()) != Weapons.Kind.SWORD) { c.restoreWeaponLater(2); return; }   // switched away while cutting: the web stays
             if (web.getType() == Material.COBWEB) {
-                breakWeb(web);
+                breakWeb(web, true);
                 c.me.swingMainHand();
             }
             Block up = web.getRelative(BlockFace.UP);
-            if (alsoAbove && up.getType() == Material.COBWEB) breakWeb(up);
+            if (alsoAbove && up.getType() == Material.COBWEB) breakWeb(up, true);
             c.restoreWeaponLater(2);
         });
     }
