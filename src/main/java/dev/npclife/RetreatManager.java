@@ -130,6 +130,15 @@ final class RetreatManager {
         return n;
     }
 
+    /** These stop running (null = everybody). */
+    int stop(List<LifeTrait> who) {
+        if (who == null) return stopAll();
+        int n = 0;
+        for (Retreat r : retreats) for (Runner u : r.runners) if (who.contains(u.t)) n++;
+        release(who);
+        return n;
+    }
+
     void release(List<LifeTrait> ts) {
         for (Retreat r : retreats)
             for (Iterator<Runner> it = r.runners.iterator(); it.hasNext();) {

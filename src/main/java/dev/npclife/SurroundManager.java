@@ -110,11 +110,17 @@ final class SurroundManager {
     }
 
     /** Stops only surround rings (follow=false) or only follow groups (follow=true). Returns how many soldiers were freed. */
-    int stop(boolean follow) {
+    int stop(boolean follow, List<LifeTrait> who) {
         int n = 0;
         for (Iterator<Ring> it = rings.iterator(); it.hasNext();) {
             Ring r = it.next();
             if (r.follow != follow) continue;
+            if (who != null) {                                                       // only these leave, the others close up
+                int was = n;
+                for (LifeTrait t : who) if (r.members.remove(t)) { free(t); n++; }
+                if (r.members.isEmpty()) it.remove(); else if (n > was) assign(r);
+                continue;
+            }
             n += r.members.size();
             end(r);
             it.remove();

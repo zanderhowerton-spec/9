@@ -122,20 +122,29 @@ final class ArmyCommand {
                 "army spread <sparse|normal|dense|blocks> [radius=40] [team=..]   <gray>- spread the army out around you (valid, open spots only)</gray>",
                 "army charge <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>]   <gray>- charge an enemy team or army; most sprint-jump on the way</gray>",
                 "army speech [seconds] [radius=40] [intensity=low|normal|high] [spread=sparse|normal|dense|blocks] [team=..]  |  army speech density <sparse|normal|dense|blocks>   <gray>- the army faces you and cheers (army speech stop)</gray>",
-                "army skill set <0-100> | mix <20/50/30> | style <name|random>   <gray>- applies to the selected NPCs</gray>",
+                "army skill set <0-100> | mix <20/50/30> | style <name|random>   [team=..|army=..|all]   <gray>- no group = the selected NPCs</gray>",
                 "team create|delete|list|info|add|remove|hostile   <gray>- put players and NPCs in teams, mark teams as enemies</gray>"})
             LifeCommand.say(s, "<white>/npcx " + l);
     }
 
     // ------------------------------------------------------------------ helpers
     List<LifeTrait> armyMembers(String team) {
-        List<LifeTrait> out = new ArrayList<>();
+        String g = team == null ? null : group(team);
+        List<LifeTrait> out = new ArrayList<>(), all = new ArrayList<>();
         for (NPC n : CitizensAPI.getNPCRegistry()) {
             if (!n.hasTrait(LifeTrait.class)) continue;
             LifeTrait t = n.getOrAddTrait(LifeTrait.class);
-            if (t.isArmy() && (team == null || team.equalsIgnoreCase(t.team()) || team.equalsIgnoreCase(t.armyName()))) out.add(t);
+            if (!t.isArmy()) continue;
+            all.add(t);
+            if (g != null && (g.equalsIgnoreCase(t.team()) || g.equalsIgnoreCase(t.armyName()))) out.add(t);
         }
-        return out;
+        return g == null || out.isEmpty() && g.equalsIgnoreCase("all") ? all : out;
+    }
+
+    /** "red", "team=red" and "army=red" are the same group. */
+    private static String group(String v) {
+        int eq = v.indexOf('=');
+        return eq > 0 && List.of("team", "army").contains(v.substring(0, eq).toLowerCase(Locale.ROOT)) ? v.substring(eq + 1) : v;
     }
 
     static Map<String, String> options(String[] a, int from) {
@@ -537,8 +546,10 @@ final class ArmyCommand {
     private void respawn(CommandSender s, String[] a) {
         String team = a.length > 2 ? a[2] : null;
         final List<LifeTrait> dead = new ArrayList<>();
-        for (LifeTrait t : armyMembers(team)) if (!t.getNPC().isSpawned()) dead.add(t);
-        if (dead.isEmpty()) { LifeCommand.say(s, "Nobody to respawn."); return; }
+        List<LifeTrait> all = armyMembers(team);
+        if (all.isEmpty() && team != null) { LifeCommand.err(s, "No soldiers in a team or army called '" + group(team) + "'."); return; }
+        for (LifeTrait t : all) if (!t.getNPC().isSpawned()) dead.add(t);
+        if (dead.isEmpty()) { LifeCommand.say(s, "Nobody to respawn: they're all alive."); return; }
         final int perTick = Math.max(1, pl.getConfig().getInt("army-spawn-per-tick", 4));
         final Set<Integer> ids = new LinkedHashSet<>();
         new BukkitRunnable() {
@@ -572,8 +583,8 @@ final class ArmyCommand {
             if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only."); return; }
             double r;
             try { r = a.length > 3 ? Double.parseDouble(a[3]) : 10; } catch (NumberFormatException ex) { LifeCommand.err(s, "/npcx army remove near <radius> [team|army] [count=<n>]"); return; }
-            String grp = a.length > 4 && !a[4].contains("=") ? a[4] : null;
             Map<String, String> o = options(a, 4);
+            String grp = a.length > 4 && !a[4].contains("=") ? a[4] : o.getOrDefault("team", o.get("army"));
             List<LifeTrait> close = new ArrayList<>();
             for (LifeTrait t : armyMembers(grp)) {
                 if (!t.getNPC().isSpawned()) continue;
@@ -589,6 +600,7 @@ final class ArmyCommand {
         }
         String team = a[2].equalsIgnoreCase("all") ? null : a[2];
         List<LifeTrait> list = armyMembers(team);
+        if (list.isEmpty() && team != null) { LifeCommand.err(s, "No soldiers in a team or army called '" + group(team) + "'."); return; }
         for (LifeTrait t : list) t.getNPC().destroy();
         lc.setSelection(s, new LinkedHashSet<>());
         LifeCommand.say(s, "Removed <white>" + list.size() + "</white> NPC(s).");
@@ -598,8 +610,8 @@ final class ArmyCommand {
         if (a.length > 2 && a[2].equalsIgnoreCase("near")) {            // /npcx army select near <radius> [team]
             if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only."); return; }
             double r = a.length > 3 ? Double.parseDouble(a[3]) : 30;
-            String grp = a.length > 4 && !a[4].contains("=") ? a[4] : null;
             Map<String, String> o = options(a, 4);
+            String grp = a.length > 4 && !a[4].contains("=") ? a[4] : o.getOrDefault("team", o.get("army"));
             List<LifeTrait> close = new ArrayList<>();
             for (LifeTrait t : armyMembers(grp)) {
                 if (!t.getNPC().isSpawned()) continue;
@@ -615,6 +627,7 @@ final class ArmyCommand {
             return;
         }
         List<LifeTrait> list = armyMembers(a.length > 2 ? a[2] : null);
+        if (list.isEmpty() && a.length > 2) { LifeCommand.err(s, "No soldiers in a team or army called '" + group(a[2]) + "'."); return; }
         Set<Integer> ids = new LinkedHashSet<>();
         for (LifeTrait t : list) ids.add(t.getNPC().getId());
         lc.setSelection(s, ids);
@@ -698,13 +711,13 @@ final class ArmyCommand {
                     LifeCommand.say(s, "<white>" + en.getKey() + "</white> is led by <white>" + nameOf(en.getValue()) + "</white>");
             }
             case "clear" -> {
-                if (a.length < 4 || !pl.teams().clearLeader(a[3])) LifeCommand.err(s, "That team/army has no leader.");
+                if (a.length < 4 || !pl.teams().clearLeader(group(a[3]))) LifeCommand.err(s, "That team/army has no leader.");
                 else LifeCommand.say(s, "Leader cleared.");
             }
             case "set" -> {
                 if (a.length < 5) { LifeCommand.err(s, "/npcx army leader set <team|army> <player|npcId|me>"); return; }
-                String group = a[3].toLowerCase(Locale.ROOT);
-                if (!groupExists(group)) { LifeCommand.err(s, "No team or army called '" + a[3] + "'."); return; }
+                String group = group(a[3]).toLowerCase(Locale.ROOT);
+                if (!groupExists(group)) { LifeCommand.err(s, "No team or army called '" + group(a[3]) + "'."); return; }
                 UUID id = null;
                 if (a[4].equalsIgnoreCase("me") && s instanceof Player p) id = p.getUniqueId();
                 else {
@@ -726,7 +739,7 @@ final class ArmyCommand {
 
     private void surround(CommandSender s, String[] a) {
         if (a.length < 3) { LifeCommand.err(s, "/npcx army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all]  |  army surround stop"); return; }
-        if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(false); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
+        if (a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(false, picked(s, a, options(a, 3))); LifeCommand.say(s, n > 0 ? "The soldiers break the circle." : "Nobody is surrounding anyone."); return; }
         if (a[2].equalsIgnoreCase("size")) { ringSize(s, a, "surround"); return; }
         if (a[2].equalsIgnoreCase("set")) { ringSet(s, a, "surround"); return; }
         if (a[2].equalsIgnoreCase("settings")) { ringSettings(s, "surround"); return; }
@@ -839,7 +852,7 @@ final class ArmyCommand {
     List<LifeTrait> picked(CommandSender s, String[] a, Map<String, String> opt) {
         if (opt.containsKey("team")) return armyMembers(opt.get("team"));
         if (opt.containsKey("army")) return armyMembers(opt.get("army"));
-        if (Arrays.asList(a).contains("all")) return armyMembers(null);
+        if (Arrays.stream(a).anyMatch("all"::equalsIgnoreCase)) return armyMembers(null);
         return null;
     }
 
@@ -856,7 +869,7 @@ final class ArmyCommand {
     }
 
     private void follow(CommandSender s, String[] a) {
-        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(true); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop following." : "Nobody is following anyone."); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.surround().stop(true, picked(s, a, options(a, 3))); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop following." : "Nobody is following anyone."); return; }
         if (a.length >= 3 && a[2].equalsIgnoreCase("size")) { ringSize(s, a, "follow"); return; }
         if (a.length >= 3 && a[2].equalsIgnoreCase("set")) { ringSet(s, a, "follow"); return; }
         if (a.length >= 3 && a[2].equalsIgnoreCase("settings")) { ringSettings(s, "follow"); return; }
@@ -885,7 +898,7 @@ final class ArmyCommand {
     }
 
     private void retreat(CommandSender s, String[] a) {
-        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.retreat().stopAll(); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop retreating." : "Nobody is retreating."); return; }
+        if (a.length >= 3 && a[2].equalsIgnoreCase("stop")) { int n = pl.retreat().stop(picked(s, a, options(a, 3))); LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop retreating." : "Nobody is retreating."); return; }
         Map<String, String> opt = options(a, 2);
         List<LifeTrait> soldiers = picked(s, a, opt);
         if (soldiers == null) {
@@ -905,6 +918,8 @@ final class ArmyCommand {
                 for (LifeTrait t : armyMembers(null)) if (enemy.equalsIgnoreCase(t.armyName()) && t.getNPC().isSpawned() && !enemies.contains(t.getNPC().getEntity())) enemies.add(t.getNPC().getEntity());
             }
             if (enemies.isEmpty()) { LifeCommand.err(s, "No team, army or player called '" + enemy + "' is in the world right now."); return; }
+            soldiers = new ArrayList<>(soldiers);
+            soldiers.removeIf(t -> t.getNPC().isSpawned() && enemies.contains(t.getNPC().getEntity()));   // nobody runs from himself
         }
         double dist = pl.getConfig().getDouble("retreat.distance", 40);
         try { if (opt.containsKey("distance")) dist = Math.max(8, Math.min(200, Double.parseDouble(opt.get("distance")))); } catch (NumberFormatException ex) { LifeCommand.err(s, "distance= must be a number."); return; }
@@ -1092,9 +1107,9 @@ final class ArmyCommand {
             }
             return;
         }
-        String g = a[2].toLowerCase(Locale.ROOT);
+        String g = group(a[2]).toLowerCase(Locale.ROOT);
         List<LifeTrait> ms = armyMembers(g);
-        if (ms.isEmpty()) { LifeCommand.err(s, "No army or team called '" + a[2] + "'."); return; }
+        if (ms.isEmpty()) { LifeCommand.err(s, "No army or team called '" + group(a[2]) + "'."); return; }
         long alive = ms.stream().filter(t -> t.getNPC().isSpawned()).count();
         Map<String, Integer> teams = new TreeMap<>(), labels = new TreeMap<>(), kitsUsed = new TreeMap<>(), styles = new TreeMap<>();
         double skill = 0;
@@ -1377,8 +1392,10 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ skill / style (used by the combat stages)
     private void skill(CommandSender s, String[] a) {
         if (a.length < 4) { LifeCommand.err(s, "/npcx army skill set <0-100> | mix <20/50/30> | style <name|random>"); return; }
-        List<LifeTrait> ts = lc.targets(s);
-        if (ts.isEmpty()) return;
+        List<LifeTrait> picked = picked(s, a, options(a, 3));
+        if (picked == null && a.length > 4) picked = armyMembers(a[4]);
+        List<LifeTrait> ts = picked != null ? picked : lc.targets(s);
+        if (ts.isEmpty()) { if (picked != null) LifeCommand.err(s, "No soldiers in that team or army."); return; }
         switch (a[2].toLowerCase(Locale.ROOT)) {
             case "set" -> { double v = Math.max(0, Math.min(100, Double.parseDouble(a[3]))) / 100.0; ts.forEach(t -> t.setSkill(v)); }
             case "mix" -> { double[] w = parseMix(a[3]); ts.forEach(t -> t.setSkill(rollSkill(w))); }
@@ -1404,10 +1421,7 @@ final class ArmyCommand {
     private void charge(CommandSender s, String[] a) {
         if (a.length < 3) { LifeCommand.err(s, "/npcx army charge <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>]"); return; }
         Map<String, String> opt = options(a, 3);
-        List<LifeTrait> members;
-        if (opt.containsKey("team")) members = armyMembers(opt.get("team"));
-        else if (opt.containsKey("army")) members = armyMembers(opt.get("army"));
-        else members = lc.targets(s);
+        List<LifeTrait> picked = picked(s, a, opt), members = picked != null ? picked : lc.targets(s);
         List<Entity> victims = pl.brains().group(a[2]);
         if (victims.isEmpty()) { LifeCommand.err(s, "No team, army or player called '" + a[2] + "' is in the world right now."); return; }
         int n = 0;
@@ -1556,11 +1570,11 @@ final class ArmyCommand {
     }
 
     // ------------------------------------------------------------------ speech
-    private List<LifeTrait> audience(CommandSender s, Player p, Map<String, String> opt, double radius) {
-        List<LifeTrait> audience = new ArrayList<>();
+    private List<LifeTrait> audience(CommandSender s, Player p, String[] a, Map<String, String> opt, double radius) {
+        List<LifeTrait> audience = new ArrayList<>(), picked = picked(s, a, opt);
         Set<Integer> sel = lc.selection(s);
-        if (!opt.containsKey("team") && sel != null && !sel.isEmpty()) return lc.targets(s);
-        for (LifeTrait t : armyMembers(opt.get("team"))) {
+        if (picked == null && sel != null && !sel.isEmpty()) return lc.targets(s);
+        for (LifeTrait t : picked != null ? picked : armyMembers(null)) {
             if (!t.getNPC().isSpawned()) continue;
             org.bukkit.entity.Entity e = t.getNPC().getEntity();
             if (e.getWorld() == p.getWorld() && e.getLocation().distance(p.getLocation()) <= radius) audience.add(t);
@@ -1594,7 +1608,7 @@ final class ArmyCommand {
         double intensity = in.equals("low") ? 0.6 : in.equals("high") ? 1.6 : 1.0;
         double spacing = opt.containsKey("spread") ? SpeechManager.density(opt.get("spread")) : 0;
         if (opt.containsKey("spread") && spacing <= 0) { LifeCommand.err(s, "spread=sparse|normal|dense|<blocks>"); return; }
-        int n = pl.speech().start(p, audience(s, p, opt, radius), seconds, intensity, spacing, true);
+        int n = pl.speech().start(p, audience(s, p, a, opt, radius), seconds, intensity, spacing, true);
         if (n == 0) LifeCommand.err(s, "Nobody within " + (long) radius + " blocks to hear you (spawn an army, or select NPCs).");
         else LifeCommand.say(s, "<white>" + n + "</white> NPC(s) turn to listen for " + seconds + "s" + (spacing > 0 ? ", spread " + spacing + " blocks apart" : "")
                 + ". <gray>/npcx army speech density <sparse|normal|dense></gray> changes the crowd, <gray>stop</gray> ends it.");
@@ -1607,7 +1621,7 @@ final class ArmyCommand {
         Map<String, String> opt = options(a, 3);
         double radius = 40;
         try { radius = Double.parseDouble(opt.getOrDefault("radius", "40")); } catch (NumberFormatException ex) { LifeCommand.err(s, "Invalid radius."); return; }
-        int n = pl.speech().start(p, audience(s, p, opt, radius), 120, 1.0, SpeechManager.density(a[2]), false);
+        int n = pl.speech().start(p, audience(s, p, a, opt, radius), 120, 1.0, SpeechManager.density(a[2]), false);
         if (n == 0) LifeCommand.err(s, "Nobody to spread out.");
         else LifeCommand.say(s, "<white>" + n + "</white> NPC(s) spreading out (<white>" + a[2] + "</white>).");
     }
@@ -1647,7 +1661,7 @@ final class ArmyCommand {
                 case "kit" -> out.addAll(List.of("save", "apply", "list", "delete", "armormix", "load", "shulker"));
                 case "skill" -> out.addAll(List.of("set", "mix", "style"));
                 case "vulnerable" -> out.addAll(List.of("on", "off"));
-                case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); if (a[1].equalsIgnoreCase("remove")) out.addAll(List.of("all", "near", "selected")); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
+                case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); if (a[1].equalsIgnoreCase("remove")) out.addAll(List.of("all", "near", "selected")); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
                 default -> { }
             }
         } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) { out.addAll(pl.kits().names()); if (a[2].equalsIgnoreCase("load")) out.add("undo"); }
@@ -1700,8 +1714,12 @@ final class ArmyCommand {
         }
         else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("type=normal", "type=elytra", "type=elytra:50,normal:50", "army=", "kit=", "mix=", "style=", "formation=", "spacing=", "skin=", "horse=yes", "horse=50%"));
         if (a.length >= 5 && a[1].equalsIgnoreCase("spawn") && Arrays.stream(a).anyMatch(x -> x.startsWith("horse="))) out.addAll(MountSpec.tab());
+        String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+        if (a.length >= 4 && List.of("charge", "surround", "follow", "retreat", "speech", "spread", "march", "wander", "refresh", "update").contains(sub) && !a[2].equalsIgnoreCase("set")
+                || a.length >= 5 && sub.equals("skill")) { out.add("all"); groups(out); }
+        if (a.length >= 5 && List.of("remove", "select").contains(sub) && a[2].equalsIgnoreCase("near")) { out.add("count="); groups(out); }
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
-        return out;
+        return new ArrayList<>(new LinkedHashSet<>(out));
     }
 }

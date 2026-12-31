@@ -160,6 +160,13 @@ final class MarchManager {
         }
     }
 
+    /** The marches some of these soldiers are on (null = every march). */
+    private List<March> of(List<LifeTrait> who) {
+        List<March> out = new ArrayList<>(marches);
+        if (who != null) out.removeIf(m -> who.stream().noneMatch(m.members::contains));
+        return out;
+    }
+
     // ------------------------------------------------------------------ /npcx army march
     void marchCommand(CommandSender s, String[] a, ArmyCommand army, LifeCommand lc) {
         if (a.length < 3) {
@@ -167,15 +174,23 @@ final class MarchManager {
             return;
         }
         String first = a[2].toLowerCase(Locale.ROOT);
+        List<LifeTrait> who = army.picked(s, a, ArmyCommand.options(a, 3));
         switch (first) {
-            case "stop" -> { int n = stopAll(); LifeCommand.say(s, "Stopped " + n + " march(es). The army stands where it is."); return; }
-            case "pause" -> { marches.forEach(m -> m.paused = true); LifeCommand.say(s, "Paused."); return; }
+            case "stop" -> {
+                if (who == null) { int n = stopAll(); LifeCommand.say(s, "Stopped " + n + " march(es). The army stands where it is."); return; }
+                int n = 0;
+                for (March m : marches) for (LifeTrait t : who) if (m.members.contains(t)) n++;
+                release(who);
+                LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) stop marching and stand where they are." : "None of them is marching.");
+                return;
+            }
+            case "pause" -> { of(who).forEach(m -> m.paused = true); LifeCommand.say(s, "Paused."); return; }
             case "formations", "styles" -> {
                 LifeCommand.say(s, "Formations: <white>" + String.join(", ", FORMATIONS) + ", random</white>");
                 LifeCommand.say(s, "Styles: <white>coordinated</white> (tight, in step, waits for everyone) | <white>normal</white> | <white>scattered</white> (everyone just gets there their own way, loosely)");
                 return;
             }
-            case "resume" -> { marches.forEach(m -> m.paused = false); LifeCommand.say(s, "Marching on."); return; }
+            case "resume" -> { of(who).forEach(m -> m.paused = false); LifeCommand.say(s, "Marching on."); return; }
             case "status" -> {
                 if (marches.isEmpty()) { LifeCommand.say(s, "No marches running."); return; }
                 for (March m : marches) LifeCommand.say(s, m.members.size() + " NPC(s), waypoint " + (m.idx + 1) + "/" + m.pts.size() + (m.paused ? " (paused)" : "") + (m.loop ? " (loop)" : ""));
@@ -211,11 +226,7 @@ final class MarchManager {
         }
         if (Boolean.parseBoolean(opt.getOrDefault("loop", "false"))) loop = true;
 
-        List<LifeTrait> members;
-        if (opt.containsKey("team")) members = army.armyMembers(opt.get("team"));
-        else if (all) members = army.armyMembers(null);
-        else members = lc.targets(s);
-        members = new ArrayList<>(members);
+        List<LifeTrait> members = new ArrayList<>(who != null ? who : all ? army.armyMembers(null) : lc.targets(s));
         members.removeIf(t -> !t.getNPC().isSpawned());
         if (members.isEmpty()) { LifeCommand.err(s, "Nobody to march (select NPCs, or use team=<name> / all)."); return; }
 

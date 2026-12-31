@@ -66,6 +66,7 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 - **Sprint-jumping** is now what the game does with a real player, tick for tick: same height, length, speed and rhythm. Walking and sprinting, too.
 - Soldiers no longer keep a set distance from each other: they crowd in, come round the side, dart in. More of what they do is random (paths, pace, timing).
 - Marches plan their way over the land: round pits, cliffs and lakes, across rivers; whoever gets stuck looks for a way round before he's teleported. Soldiers swim across water that is in the way, walk round trees, pillars and webs in a fight, and jump down from a roof or a treetop they'd be stuck on.
+- Every army command takes `team=`, `army=` or `all` now, stopping included (`/npcx army march stop team=red`), and then only touches that group. Before, `army remove near 20 team=red` removed everyone nearby, and `army respawn team=red` found nobody.
 - `/npcx team hostile <a> <b> on|off` (true/false still work). `me` works as a player's name in surround, attack, vultures, charge and fly. Sent at a team that isn't an enemy, you're told so (each soldier then only fights the one he was sent at).
 - Lava: nobody is pushed or digs himself off a ledge into it any more, and whoever falls in swims to the nearest edge or pearls out.
 - Fixed: an elytra soldier knocked off a tower didn't fly back up if his skin had loaded in between, or if he came down under a roof.
