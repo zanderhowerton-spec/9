@@ -1,5 +1,6 @@
 package dev.npclife;
 
+import net.citizensnpcs.api.event.DespawnReason;
 import net.citizensnpcs.api.exception.NPCLoadException;
 import net.citizensnpcs.api.trait.Trait;
 import net.citizensnpcs.api.trait.TraitName;
@@ -70,22 +71,36 @@ public class LifeTrait extends Trait {
     boolean noDeaggro() { return noDeaggro != null ? noDeaggro : NPCLifePlugin.get().getConfig().getBoolean("combat.no-deaggro", false); }
     void setNoDeaggro(Boolean v) { this.noDeaggro = v; }
     String combatMode() { return combatMode; }
+    private String type = SoldierType.NORMAL;
+    /** What kind of soldier it is: "normal" or "elytra". */
+    String type() { return type; }
+    boolean flyer() { return SoldierType.ELYTRA.equals(type); }
+    void setType(String ty) {
+        String v = SoldierType.parse(ty);
+        boolean was = flyer();
+        type = v == null ? SoldierType.NORMAL : v;
+        if (!getNPC().isSpawned() || !(getNPC().getEntity() instanceof org.bukkit.entity.Player pl)) return;
+        if (flyer()) ElytraGear.ensure(pl);
+        else if (was) { if (brain.flight.active()) brain.flight.land(); else ElytraGear.takeBack(pl); }   // in the air: lands first
+    }
 
     /** Re-applies this NPC's kit a few ticks after every spawn/respawn (Citizens doesn't keep the live inventory). */
     private void applyKitLater() {
-        if (kit == null) return;
+        if (flyer()) brain.flight.softFor(200);                                  // it may have been in mid-air when the server stopped
+        if (kit == null && !flyer()) return;
         final String k = kit;
         Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> {
             if (!getNPC().isSpawned()) return;
             Kit kk = NPCLifePlugin.get().kits().get(k);
             if (kk != null) KitManager.apply(getNPC(), kk);
+            else if (flyer() && getNPC().getEntity() instanceof org.bukkit.entity.Player pl) ElytraGear.ensure(pl);
         }, 5L);
     }
 
     void setEnabled(boolean on) {
         this.enabled = on;
         if (on) { ensureCenter(); if (getNPC().isSpawned()) NPCLifePlugin.get().brains().register(this); }
-        else brain.shutdown();
+        else brain.standDown();
     }
 
     void applyPersonality(Personality np) {
@@ -149,9 +164,27 @@ public class LifeTrait extends Trait {
     @Override public void onAttach() {
         if (getNPC().isSpawned()) { ensureCenter(); NPCLifePlugin.get().brains().register(this); }
     }
-    @Override public void onSpawn() { ensureCenter(); NPCLifePlugin.get().brains().register(this); applyKitLater(); }
-    @Override public void onDespawn() { brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
-    @Override public void onRemove() { brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
+    private long awayAt = -1;                    // out of the world since then, but it's coming back
+    private boolean unloaded;
+    private int bodies;
+
+    /**
+     * Out of the world, but not for good: Citizens takes an NPC out for a moment to give it a new name or skin, or the land it stands
+     * on isn't loaded right now. It keeps its place in a march, ring or retreat. (A dead one doesn't.)
+     */
+    boolean away() { return awayAt >= 0 && !getNPC().isSpawned() && (unloaded || awayBriefly()); }
+    boolean awayBriefly() { return awayAt >= 0 && !getNPC().isSpawned() && NPCLifePlugin.get().brains().now() - awayAt < 60; }
+    /** Goes up every time it gets a new body: whatever it was looking at has to be set again. */
+    int bodies() { return bodies; }
+
+    @Override public void onDespawn(DespawnReason why) {
+        awayAt = why == DespawnReason.DEATH || why == DespawnReason.REMOVAL ? -1 : NPCLifePlugin.get().brains().now();
+        unloaded = why == DespawnReason.CHUNK_UNLOAD || why == DespawnReason.WORLD_UNLOAD;
+        onDespawn();
+    }
+    @Override public void onSpawn() { awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); applyKitLater(); }
+    @Override public void onDespawn() { brain.flight.freeze(); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
+    @Override public void onRemove() { awayAt = -1; brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
 
     @Override
     public void save(DataKey key) { key.setString("state", exportState()); }
@@ -163,7 +196,7 @@ public class LifeTrait extends Trait {
         y.set("radius", radius);
         y.set("home", homeDist);
         y.set("group", group);
-        y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro);
+        y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro); y.set("type", type);
         y.set("personality", personalityName);
         if (hasCenter) { y.set("center.world", cWorld); y.set("center.x", cx); y.set("center.y", cy); y.set("center.z", cz); }
         y.set("seq.name", seqName); y.set("seq.loop", seqLoop); y.set("seq.combine", seqCombine);
@@ -191,6 +224,8 @@ public class LifeTrait extends Trait {
         army = y.getBoolean("army", false); team = y.getString("team", null); skill = y.getDouble("skill", 0.5);
         style = y.getString("style", null); kit = y.getString("kit", null); combatMode = y.getString("combat", null); armyName = y.getString("armyName", null);
         noDeaggro = y.isBoolean("noDeaggro") ? y.getBoolean("noDeaggro") : null;
+        type = SoldierType.parse(y.getString("type", SoldierType.NORMAL));
+        if (type == null) type = SoldierType.NORMAL;
         personalityName = y.getString("personality", "default");
         if (y.isConfigurationSection("center")) {
             hasCenter = true; cWorld = y.getString("center.world");

@@ -103,6 +103,28 @@ final class CombatListener implements Listener {
                 && isLifeNpc(e.getPlayer()) && !NPCLifePlugin.get().getConfig().getBoolean("npcs-use-portals", false)) e.setCancelled(true);
     }
 
+    private static ElytraFlight flightOf(Entity en) {
+        if (!(en instanceof Player) || !isLifeNpc(en)) return null;
+        return net.citizensnpcs.api.CitizensAPI.getNPCRegistry().getNPC(en).getOrAddTrait(LifeTrait.class).brain().flight;
+    }
+
+    /** The server folds an NPC's wings by itself (it thinks it's on the ground): not while it's flying. */
+    @EventHandler(ignoreCancelled = true)
+    public void onGlide(org.bukkit.event.entity.EntityToggleGlideEvent e) {
+        if (e.isGliding()) return;
+        ElytraFlight f = flightOf(e.getEntity());
+        if (f != null && f.gliding()) e.setCancelled(true);
+    }
+
+    /** Elytra soldiers don't hurt themselves flying or landing. */
+    @EventHandler(ignoreCancelled = true)
+    public void onFlightDamage(org.bukkit.event.entity.EntityDamageEvent e) {
+        org.bukkit.event.entity.EntityDamageEvent.DamageCause c = e.getCause();
+        if (c != org.bukkit.event.entity.EntityDamageEvent.DamageCause.FALL && c != org.bukkit.event.entity.EntityDamageEvent.DamageCause.FLY_INTO_WALL) return;
+        ElytraFlight f = flightOf(e.getEntity());
+        if (f != null && f.soft()) e.setCancelled(true);
+    }
+
     private static boolean isLifeNpc(Entity en) {
         net.citizensnpcs.api.npc.NPC n = net.citizensnpcs.api.CitizensAPI.getNPCRegistry().getNPC(en);
         return n != null && n.hasTrait(LifeTrait.class);

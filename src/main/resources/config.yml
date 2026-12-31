@@ -113,6 +113,23 @@ wander:
   radius: 20                 # how far from their group's middle they roam (radius= overrides)
   busy: normal               # calm | normal | busy (busy= overrides)
 
+army-default-type: normal     # what /npcx army spawn makes when you don't give type= : normal, elytra, or a mix like elytra:40,normal:60
+
+# ---- elytra soldiers (type=elytra) ----
+# They don't fly in the Nether's caves (they walk there, like normal soldiers), only on top of its roof.
+elytra:
+  min-distance: 40            # they fly to anything at least this many blocks away, and walk to anything closer
+  min-height-difference: 8    # ... and to anything closer that is this much higher or lower (a tower, a cliff). 0 = off
+  height: 22                  # about how high above the ground (or treetops) they fly - a bit different for everyone
+  speed: 1.45                 # speed on a rocket, blocks per tick (1.45 = 29 blocks a second); following someone who flies, they match their speed
+  cooldown-seconds: 5         # in a fight: time on the ground before the same soldier takes off after an enemy again
+  takeoff-spread-seconds: 1.5 # a crowd takes off spread over this long
+  max-air-seconds: 120        # comes down after this long (not when circling or following someone who flies)
+  patrol-attack-range: 60     # soldiers circling overhead go down on an enemy they see within this distance
+  wander-flight-chance: 0.1   # wandering: chance that a walk becomes a lap in the air
+  endless-rockets: true       # false = they only have the 64 rockets they start with
+  particles: true             # rocket sparks that can be seen from far away
+
 pickup-items: true           # NPCs pick up items they walk over, as long as they still fit in the inventory
 water-escape: true           # in a river / lake / pool of 4x4+, getting out of the water comes first
 npcs-use-portals: false      # NPCs never walk into portals; this also cancels any portal trip if one gets pushed in

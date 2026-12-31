@@ -73,6 +73,8 @@ final class ArmyCommand {
                 case "info" -> info(s, a);
                 case "refresh", "update" -> refresh(s, a);
                 case "nodeaggro" -> noDeaggro(s, a);
+                case "type" -> type(s, a);
+                case "fly" -> fly(s, a);
                 case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
                 default -> help(s);
@@ -82,8 +84,10 @@ final class ArmyCommand {
 
     private void help(CommandSender s) {
         for (String l : new String[]{
-                "army spawn <1-100> <team> [army=name] [kit=name|a:60,b:40] [mix=20/50/30] [style=random|aggressive|...] [formation=grid|circle|line] [spacing=2] [skin=true|false]",
+                "army spawn <1-100> <team> [type=normal|elytra|elytra:40,normal:60] [army=name] [kit=name|a:60,b:40] [mix=20/50/30] [style=random|aggressive|...] [formation=grid|circle|line] [spacing=2] [skin=true|false]",
                 "army select [army-or-team name] | army select near <radius> [name] [count=<n>]   <gray>- no name = EVERY army NPC, however many batches you spawned</gray>",
+                "army type <normal|elytra|elytra:40,normal:60> [team=..|army=..|all]   <gray>- change what kind of soldiers they are; elytra ones get an elytra + rockets</gray>",
+                "army fly circle [radius=40] [height=30] [seconds=0] [attack=yes|no] | army fly here | army fly <x y z> | army fly <player> | army fly land   [team=..|army=..|all]   <gray>- elytra soldiers only</gray>",
                 "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
                 "army kit armormix <kit> iron:1-2 [netherite:0-1] | off   <gray>- random armor pieces swapped to another material each time it's put on</gray>",
                 "army kit load <kit> [player] [mixed] | kit load undo   <gray>- put a kit into your (or a player's) inventory</gray>",
@@ -206,7 +210,8 @@ final class ArmyCommand {
             for (int tries = 0; spot == null && tries < 12; tries++)                    // not valid there: look nearby
                 spot = Ground.crowdSpot(w, x + (rng.nextDouble() - 0.5) * 8, z + (rng.nextDouble() - 0.5) * 8, c.getBlockY());
             if (spot == null) spot = Ground.crowdSpot(w, c.getX(), c.getZ(), c.getBlockY());
-            if (spot == null) spot = new Location(w, x, c.getY(), z);
+            if (spot == null) spot = Ground.nearest(w, x, z, c.getBlockY());                  // rough land: anywhere it can really stand (never inside a block)
+            if (spot == null) spot = c.clone();
             Vector look = c.toVector().subtract(spot.toVector());
             spot.setYaw((float) Math.toDegrees(Math.atan2(-look.getX(), look.getZ())));   // face the player
             out.add(spot);
@@ -254,6 +259,7 @@ final class ArmyCommand {
             m.put("team", t.team());
             m.put("army", t.armyName());
             m.put("skill", t.skill());
+            m.put("type", t.type());
             if (t.style() != null) m.put("style", t.style());
             if (t.kit() != null) m.put("kit", t.kit());
             if (t.combatMode() != null) m.put("combat", t.combatMode());
@@ -276,6 +282,13 @@ final class ArmyCommand {
         try { y.save(f); } catch (Exception ex) { LifeCommand.err(s, "Could not save: " + ex.getMessage()); return; }
         LifeCommand.say(s, (existed ? "Overwrote" : "Saved") + " army <white>" + id + "</white> with <white>" + list.size() + "</white> soldier(s) - names, skins, skills, styles, kits, teams and the formation. "
                 + "Spawn it back: <white>/npcx army load " + id + "</white>");
+    }
+
+    /** Over the void (or nothing but water / lava around): soldiers would just fall out of the world. */
+    private static boolean noGround(CommandSender s, Location at) {
+        if (Ground.nearest(at.getWorld(), at.getX(), at.getZ(), at.getBlockY()) != null) return false;
+        LifeCommand.err(s, "There's no ground here to put soldiers on. Stand somewhere solid first.");
+        return true;
     }
 
     private void loadArmy(CommandSender s, String[] a) {
@@ -327,6 +340,7 @@ final class ArmyCommand {
             }
         }
         if (!original) {
+            if (noGround(s, p.getLocation())) return;
             if (form.equals("saved") && haveShape) {                            // the same shape, turned to face the way you face
                 double rot = Math.toRadians(p.getLocation().getYaw() - y.getDouble("facing", 0));
                 Location me = p.getLocation();
@@ -339,7 +353,8 @@ final class ArmyCommand {
                     double x = me.getX() + f0.getX() + rx, z = me.getZ() + f0.getZ() + rz;
                     Location spot = Ground.crowdSpot(w, x, z, me.getBlockY());
                     for (int tries = 0; spot == null && tries < 12; tries++) spot = Ground.crowdSpot(w, x + (rng.nextDouble() - 0.5) * 6, z + (rng.nextDouble() - 0.5) * 6, me.getBlockY());
-                    if (spot == null) spot = new Location(w, x, me.getY(), z);
+                    if (spot == null) spot = Ground.nearest(w, x, z, me.getBlockY());
+                    if (spot == null) spot = me.clone();
                     float sy = m.get("yaw") instanceof Number n ? n.floatValue() : me.getYaw();
                     spot.setYaw((float) (sy + Math.toDegrees(rot)));
                     spots.add(spot);
@@ -372,6 +387,7 @@ final class ArmyCommand {
                     if (m.get("style") != null) t.setStyle(String.valueOf(m.get("style")));
                     if (m.get("kit") != null && pl.kits().get(String.valueOf(m.get("kit"))) != null) t.setKit(String.valueOf(m.get("kit")));
                     if (m.get("combat") != null) t.setCombatMode(String.valueOf(m.get("combat")));
+                    if (m.get("type") != null) t.setType(String.valueOf(m.get("type")));
                     npc.setProtected(!vulnerable);
                     MetaUtil.set(npc, "RESPAWN_DELAY", -1);
                     try {
@@ -430,7 +446,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ spawn
     private void spawn(CommandSender s, String[] a) {
         if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only (the army spawns around you)."); return; }
-        if (a.length < 4) { LifeCommand.err(s, "/npcx army spawn <1-100> <team> [kit=..] [mix=20/50/30] [style=..] [formation=..] [spacing=..]"); return; }
+        if (a.length < 4) { LifeCommand.err(s, "/npcx army spawn <1-100> <team> [type=normal|elytra|elytra:40,normal:60] [kit=..] [mix=20/50/30] [style=..] [formation=..] [spacing=..]"); return; }
         int max = pl.getConfig().getInt("army-max", 100);
         int count = Integer.parseInt(a[2]);
         if (count < 1 || count > max) { LifeCommand.err(s, "Count must be 1-" + max + "."); return; }
@@ -447,6 +463,12 @@ final class ArmyCommand {
         final boolean vulnerable = pl.getConfig().getBoolean("army-vulnerable", true);
         final int perTick = Math.max(1, pl.getConfig().getInt("army-spawn-per-tick", 4));
 
+        final String typeSpec = opt.getOrDefault("type", pl.getConfig().getString("army-default-type", SoldierType.NORMAL));
+        String badType = SoldierType.check(typeSpec);
+        if (badType != null) { LifeCommand.err(s, badType); return; }
+        final List<String> types = SoldierType.deal(typeSpec, count);
+        if (noGround(s, p.getLocation())) return;
+
         final String armyLabel = opt.getOrDefault("army", team).toLowerCase(Locale.ROOT);    // name several batches the same to select them as ONE army
         if (!pl.teams().exists(team)) { pl.teams().create(team); LifeCommand.say(s, "Created team <white>" + team + "</white>."); }
         final List<NameManager.Pick> names = pl.names().take(count, usedNames());
@@ -458,7 +480,7 @@ final class ArmyCommand {
         final List<Integer> ids = new ArrayList<>();
         final int total = count;
 
-        LifeCommand.say(s, "Spawning <white>" + count + "</white> NPCs for team <white>" + team + "</white>...");
+        LifeCommand.say(s, "Spawning <white>" + count + "</white> NPCs for team <white>" + team + "</white>" + (types.contains(SoldierType.ELYTRA) ? " (<white>" + java.util.Collections.frequency(types, SoldierType.ELYTRA) + "</white> with elytra)" : "") + "...");
         new BukkitRunnable() {
             int i = 0;
             @Override public void run() {
@@ -472,6 +494,7 @@ final class ArmyCommand {
                     t.setSkill(rollSkill(mix));
                     t.setStyle(rollStyle(style));
                     t.setKit(pl.kits().pick(kitSpec));
+                    t.setType(types.get(i));
                     npc.setProtected(!vulnerable);
                     MetaUtil.set(npc, "RESPAWN_DELAY", -1);          // dead NPCs stay dead until /npcx army respawn
                     if (skins && (pk.real() || pk.hasSkin())) NameManager.applySkin(npc, pk);   // a checked, real (non-default) skin
@@ -910,6 +933,7 @@ final class ArmyCommand {
                 c = m == null || m[3] == 0 || midW.get(g) != t.getNPC().getEntity().getWorld() ? t.getNPC().getEntity().getLocation()
                         : new Location(midW.get(g), m[0] / m[3], m[1] / m[3], m[2] / m[3]);
             }
+            t.brain().flight.newOrder();                                         // circling up there: comes down first
             t.setCenter(c);
             t.setRadius(radius);
             t.setGroup(g);                                                       // they drift towards their own people
@@ -996,6 +1020,7 @@ final class ArmyCommand {
                 double x = dest.getX() + dx, z = dest.getZ() + dz;
                 Location spot = Ground.standable(dest.getWorld(), x, z, dest.getBlockY());
                 for (int tries = 0; spot == null && tries < 12; tries++) spot = Ground.standable(dest.getWorld(), x + (rng.nextDouble() - 0.5) * 6, z + (rng.nextDouble() - 0.5) * 6, dest.getBlockY());
+                if (spot == null) spot = Ground.nearest(dest.getWorld(), x, z, dest.getBlockY());
                 if (spot == null) spot = dest.clone();
                 spot.setYaw(l.getYaw());
                 spots.add(spot);
@@ -1010,6 +1035,7 @@ final class ArmyCommand {
             if (t.brain().navigator().isNavigating()) t.brain().navigator().cancelNavigation();
             Location to = spots.get(Math.min(i, spots.size() - 1));
             Location old = t.getNPC().getEntity().getLocation();
+            t.brain().flight.abort();
             t.getNPC().teleport(to, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
             Location c = t.center();                                             // wandering: the area moves with them
             if (t.isEnabled() && c != null && c.getWorld() == old.getWorld()) t.setCenter(to.clone().add(c.getX() - old.getX(), 0, c.getZ() - old.getZ()));
@@ -1041,7 +1067,7 @@ final class ArmyCommand {
         long alive = ms.stream().filter(t -> t.getNPC().isSpawned()).count();
         Map<String, Integer> teams = new TreeMap<>(), labels = new TreeMap<>(), kitsUsed = new TreeMap<>(), styles = new TreeMap<>();
         double skill = 0;
-        int nod = 0, wander = 0;
+        int nod = 0, wander = 0, wings = 0, inAir = 0;
         for (LifeTrait t : ms) {
             teams.merge(String.valueOf(t.team()), 1, Integer::sum);
             labels.merge(String.valueOf(t.armyName()), 1, Integer::sum);
@@ -1049,6 +1075,8 @@ final class ArmyCommand {
             styles.merge(t.style() == null ? "(default)" : t.style(), 1, Integer::sum);
             skill += t.skill();
             if (t.noDeaggro()) nod++;
+            if (t.flyer()) wings++;
+            if (t.getNPC().isSpawned() && t.brain().flight.active()) inAir++;
             if (t.isEnabled()) wander++;
         }
         LifeCommand.say(s, "<white>" + g + "</white>: <white>" + ms.size() + "</white> soldiers - <green>" + alive + " alive</green>, <red>" + (ms.size() - alive) + " dead/despawned</red>");
@@ -1056,6 +1084,7 @@ final class ArmyCommand {
         LifeCommand.say(s, "  Teams: " + teams + "   Army names: " + labels);
         LifeCommand.say(s, "  Kits: " + kitsUsed + "   Styles: " + styles);
         LifeCommand.say(s, "  Average skill: <white>" + Math.round(skill / ms.size() * 100) + "</white>   Never de-aggro: " + nod + "   Wandering: " + wander);
+        LifeCommand.say(s, "  Types: <white>" + (ms.size() - wings) + "</white> normal, <white>" + wings + "</white> elytra" + (wings > 0 ? " (" + inAir + " in the air)" : ""));
         List<String> names = new ArrayList<>();
         for (LifeTrait t : ms) names.add((t.getNPC().isSpawned() ? "" : "<gray>") + org.bukkit.ChatColor.stripColor(t.getNPC().getName()) + (t.getNPC().isSpawned() ? "" : "</gray>"));
         LifeCommand.say(s, "  Soldiers: " + String.join(", ", names));
@@ -1100,6 +1129,80 @@ final class ArmyCommand {
         LifeCommand.say(s, "Refreshed <white>" + ts.size() + "</white> soldier(s): kit re-applied to " + kitted + " (armor mix rolled, fighting ones skipped), "
                 + r[0] + (allNames ? " got new names + skins" : " fake/default/shared-skin names replaced") + (r[1] > 0 ? ", <yellow>" + r[1] + " waiting for more checked names</yellow>" : "")
                 + ". Real-food eating and the other AI changes already apply to everyone.");
+    }
+
+    /** army type <normal|elytra|mix> [team=|army=|all] */
+    private void type(CommandSender s, String[] a) {
+        if (a.length < 3) { LifeCommand.err(s, "/npcx army type <normal|elytra|elytra:40,normal:60> [team=<name>|army=<name>|all]   (no team/army = your selection)"); return; }
+        String bad = SoldierType.check(a[2]);
+        if (bad != null) { LifeCommand.err(s, bad); return; }
+        List<LifeTrait> picked = pickSoldiers(s, a, options(a, 3));
+        List<LifeTrait> ts = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        ts.removeIf(t -> !t.isArmy());
+        if (ts.isEmpty()) { LifeCommand.err(s, "Nobody to change (select soldiers, or add team=<name> / army=<name> / all)."); return; }
+        List<String> types = SoldierType.deal(a[2], ts.size());
+        for (int i = 0; i < ts.size(); i++) ts.get(i).setType(types.get(i));
+        int e = java.util.Collections.frequency(types, SoldierType.ELYTRA);
+        LifeCommand.say(s, "<white>" + ts.size() + "</white> soldier(s): <white>" + e + "</white> elytra, <white>" + (ts.size() - e) + "</white> normal."
+                + (e > 0 ? " The elytra ones have an elytra and rockets and fly to anything more than " + (int) ElytraFlight.cfg("min-distance", 40) + " blocks away." : ""));
+    }
+
+    /** army fly circle|here|<x y z>|<player>|land [radius=] [height=] [seconds=] [attack=] [team=|army=|all] */
+    private void fly(CommandSender s, String[] a) {
+        String usage = "/npcx army fly circle [radius=40] [height=30] [seconds=0] [attack=yes|no] | here | <x y z> | <player> | land   [team=<name>|army=<name>|all]";
+        if (a.length < 3) { LifeCommand.err(s, usage); return; }
+        Map<String, String> opt = options(a, 3);
+        List<LifeTrait> picked = pickSoldiers(s, a, opt);
+        List<LifeTrait> ts = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        ts.removeIf(t -> !t.flyer() || !t.getNPC().isSpawned());
+        if (ts.isEmpty()) { LifeCommand.err(s, "No elytra soldiers there. Make some: /npcx army type elytra team=<name>   or   /npcx army spawn 100 <team> type=elytra"); return; }
+        String what = a[2].toLowerCase(Locale.ROOT);
+        if (what.equals("land") || what.equals("stop")) {
+            pl.march().release(ts);
+            int n = 0;
+            for (LifeTrait t : ts) { ElytraFlight f = t.brain().flight; if (f.active()) { f.land(); f.settleWhenDown(); n++; } else f.newOrder(); }
+            LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) come down." : "Nobody is flying.");
+            return;
+        }
+        Location to;
+        Player at = Bukkit.getPlayerExact(a[2]);
+        if (a.length >= 5 && isNum(a[2]) && isNum(a[3]) && isNum(a[4]))
+            to = new Location(s instanceof Player p ? p.getWorld() : ts.get(0).getNPC().getEntity().getWorld(), Double.parseDouble(a[2]), Double.parseDouble(a[3]), Double.parseDouble(a[4]));
+        else if (what.equals("here") || what.equals("circle")) {
+            if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only - or give x y z."); return; }
+            to = p.getLocation();
+        } else if (at != null) to = at.getLocation();
+        else { LifeCommand.err(s, usage); return; }
+        boolean circle = what.equals("circle"), cave = ElytraFlight.roofed(to);
+        if (circle && cave) { LifeCommand.err(s, "There's a roof over this whole world: too tight to fly in here, they'd only hit walls. (On top of the roof they can.)"); return; }
+        double radius, height, seconds;
+        try {
+            radius = Math.max(12, Math.min(200, Double.parseDouble(opt.getOrDefault("radius", "40"))));
+            height = Math.max(5, Math.min(150, Double.parseDouble(opt.getOrDefault("height", "30"))));
+            seconds = Math.max(0, Double.parseDouble(opt.getOrDefault("seconds", "0")));
+        } catch (NumberFormatException ex) { LifeCommand.err(s, "radius=, height= and seconds= must be numbers."); return; }
+        pl.surround().release(ts);
+        pl.march().release(ts);
+        pl.retreat().release(ts);
+        if (cave) {
+            pl.march().walk(null, ts, to);
+            LifeCommand.say(s, "There's a roof over this whole world, too tight to fly in here: <white>" + ts.size() + "</white> soldier(s) go there on foot.");
+            return;
+        }
+        double spread = Math.sqrt(ts.size()) * 1.6;
+        boolean fight = !List.of("no", "false", "off").contains(opt.getOrDefault("attack", "yes").toLowerCase(Locale.ROOT));
+        int n = 0, under = 0;
+        for (LifeTrait t : ts) {
+            ElytraFlight f = t.brain().flight;
+            double ang = rng.nextDouble() * Math.PI * 2, r = spread * Math.sqrt(rng.nextDouble());
+            if (circle ? f.circle(to, radius, height, seconds, fight) : f.order(to.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r))) n++;
+            else if (!circle && f.covered()) under++;
+        }
+        List<String> msg = new ArrayList<>();
+        if (n > 0) msg.add("<white>" + n + "</white> soldier(s) take off" + (circle ? " and circle" + (seconds > 0 ? " for " + (int) seconds + " s" : "") + ". <gray>/npcx army fly land</gray>" : "."));
+        if (under > 0) msg.add("<yellow>" + under + " can't take off where they stand (under a roof) and go on foot until they're outside.</yellow>");
+        if (n + under < ts.size()) msg.add("<yellow>" + (ts.size() - n - under) + " can't take off this moment (" + (circle ? "under a roof, " : "") + "in water, eating or mid-jump) - they'll keep trying for 15 seconds.</yellow>");
+        LifeCommand.say(s, String.join(" ", msg));
     }
 
     private static boolean isNum(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }
@@ -1364,7 +1467,7 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -1375,6 +1478,8 @@ final class ArmyCommand {
                 case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
                 case "nodeaggro" -> out.addAll(List.of("on", "off", "default"));
+                case "type" -> out.addAll(List.of("normal", "elytra", "elytra:50,normal:50"));
+                case "fly" -> { out.addAll(List.of("circle", "here", "land")); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
                 case "tp", "teleport" -> { out.add("here"); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
                 case "wander" -> out.addAll(List.of("stop", "team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
                 case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
@@ -1405,7 +1510,11 @@ final class ArmyCommand {
             for (String t : pl.teams().names()) out.add("team=" + t);
             for (String ar : armyNames()) out.add("army=" + ar);
         }
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("nodeaggro")) { out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
+        else if (a.length >= 4 && a[1].equalsIgnoreCase("fly")) {
+            if (a[2].equalsIgnoreCase("circle")) out.addAll(List.of("radius=40", "height=30", "seconds=60", "attack=no"));
+            out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar);
+        }
+        else if (a.length >= 4 && (a[1].equalsIgnoreCase("nodeaggro") || a[1].equalsIgnoreCase("type"))) { out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
         else if (a.length >= 4 && a[1].equalsIgnoreCase("wander")) out.addAll(List.of("team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("load")) out.addAll(List.of("here", "original", "team=", "army=", "formation=saved", "formation=grid", "formation=circle", "formation=line", "spacing=", "dupes"));
         else if (a.length >= 4 && a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all")); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
@@ -1418,7 +1527,7 @@ final class ArmyCommand {
             for (String f : MarchManager.FORMATIONS) out.add("formation=" + f);
             out.add("formation=random");
         }
-        else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("kit=", "mix=", "style=", "formation=", "spacing=", "skin="));
+        else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("type=normal", "type=elytra", "type=elytra:50,normal:50", "army=", "kit=", "mix=", "style=", "formation=", "spacing=", "skin="));
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
         return out;

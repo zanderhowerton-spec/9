@@ -140,10 +140,13 @@ final class RetreatManager {
         retreats.removeIf(r -> r.runners.isEmpty());
     }
 
+    private static Brain b(Runner u) { return u.t.brain(); }
+
     private void free(Runner u, boolean arrived) {
         Brain b = u.t.brain();
         b.combat().suppressed = false;
         b.eatManaged = false;
+        b.flight.newOrder();
         if (arrived) b.combat().calmUntil = plugin.brains().now() + (long) (cfg("calm-seconds", 30) * 20);   // doesn't run straight back in
         if (u.t.getNPC().isSpawned()) {
             if (b.navigator().isNavigating()) b.navigator().cancelNavigation();
@@ -162,12 +165,13 @@ final class RetreatManager {
             Retreat r = it.next();
             for (Iterator<Runner> ri = r.runners.iterator(); ri.hasNext();) {
                 Runner u = ri.next();
+                if (u.t.away() && now - r.started <= timeout) continue;          // back in a moment
                 if (!u.t.getNPC().isSpawned()) { free(u, false); ri.remove(); continue; }
                 Entity e = u.t.getNPC().getEntity();
                 Location here = e.getLocation();
                 if (here.getWorld() != u.goal.getWorld()) { free(u, false); ri.remove(); continue; }
                 double d = Math.hypot(here.getX() - u.goal.getX(), here.getZ() - u.goal.getZ());
-                if ((d < 2.5 && u.pearlAt < 0) || now - r.started > timeout) { free(u, true); ri.remove(); continue; }
+                if ((d < 2.5 && u.pearlAt < 0 && !b(u).flight.active()) || now - r.started > timeout) { free(u, true); ri.remove(); continue; }
                 drive(u, e, here, d, now);
             }
             if (r.runners.isEmpty()) {
@@ -181,6 +185,7 @@ final class RetreatManager {
     private void drive(Runner u, Entity e, Location here, double d, long now) {
         Brain b = u.t.brain();
         if (b.escaping()) return;
+        if (u.pearlAt < 0 && b.flight.worth(u.goal) && b.flight.flyTo(u.goal, null)) return;   // elytra soldier: flies off
         if (u.pearlAt >= 0) { pearlTick(u, e, now); return; }
         // an enemy right on it: some throw ONE pearl away (they conserve pearls - most just run)
         if (!u.pearled && e instanceof Player p && d > 12) {
@@ -205,7 +210,7 @@ final class RetreatManager {
             Location leg = Ground.standable(here.getWorld(), here.getX() + v.getX(), here.getZ() + v.getZ(), here.getBlockY());
             if (leg != null) step = leg;
         }
-        nav.setTarget(step);
+        nav.setTarget(b.way(step));
         b.setManualSprint(true);
         b.setTravelJump(u.jumpy);
     }

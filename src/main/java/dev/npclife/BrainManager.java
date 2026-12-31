@@ -26,6 +26,8 @@ final class BrainManager {
 
     void start() { task = Bukkit.getScheduler().runTaskTimer(plugin, this::run, 1L, 1L); }
 
+    void setFlyersDown() { for (LifeTrait t : new ArrayList<>(traits)) try { t.brain().flight.setDown(); } catch (Throwable ex) { /* then it drops down after the restart */ } }
+
     void stop() {
         if (task != null) task.cancel();
         Cleanup.flush();

@@ -27,6 +27,7 @@ final class SpeechManager {
         Location slot;
         long startAt, nextJump, nextSwing, nextWave, pauseUntil, walkUntil, retargetAt;
         double energy;
+        int body;
         boolean started, arrived, done;
         Fan(LifeTrait t) { this.t = t; }
     }
@@ -172,6 +173,7 @@ final class SpeechManager {
 
     private void beginCheer(Speech s, Fan f, long now) {
         Brain b = f.t.brain();
+        f.body = f.t.bodies();
         b.manualLookEntity(s.speaker);                                            // follows the speaker with a natural turn
         f.nextJump = now + 10 + rng.nextInt(50);
         f.nextSwing = now + 6 + rng.nextInt(30);
@@ -191,6 +193,7 @@ final class SpeechManager {
             if (f.arrived && s.cheer) beginCheer(s, f, now);
             return;
         }
+        if (b.flight.active()) { f.walkUntil = now + 20 * 25; return; }             // still flying in
         if (!f.arrived) { walk(s, f, b, now); return; }
         if (!s.cheer) {                                                            // spread only: stands there, released
             f.done = true;
@@ -198,6 +201,7 @@ final class SpeechManager {
             b.scriptEnd();
             return;
         }
+        if (f.body != f.t.bodies()) { f.body = f.t.bodies(); b.manualLookEntity(s.speaker); }   // its skin just loaded: looks back at the speaker
         if (now < f.pauseUntil) return;
         double e = Math.max(0.3, f.energy);
         if (now >= f.nextJump) {
@@ -223,6 +227,7 @@ final class SpeechManager {
         Entity e = f.t.getNPC().getEntity();
         Location here = e.getLocation();
         double d = f.slot == null || f.slot.getWorld() != here.getWorld() ? 0 : Math.hypot(here.getX() - f.slot.getX(), here.getZ() - f.slot.getZ());
+        if (b.flight.worth(f.slot) && b.flight.flyTo(f.slot, null)) return;         // elytra soldier, far away: flies to its place
         Navigator nav = b.navigator();
         if (d < 1.5 || now > f.walkUntil) {
             f.arrived = true;

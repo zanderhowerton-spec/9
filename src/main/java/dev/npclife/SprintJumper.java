@@ -16,6 +16,6 @@ final class SprintJumper {
         Location goal = b.navigator().getTargetAsLocation();
         if (goal != null && goal.getWorld() == p.getWorld()
                 && Math.hypot(goal.getX() - p.getLocation().getX(), goal.getZ() - p.getLocation().getZ()) < 3.0) return;   // arriving: let go of jump
-        if (now >= nextHop && b.grounded() && b.sprintHop()) nextHop = now + 1;   // no wait: jumps the tick it touches the ground
+        if (now >= nextHop && b.grounded() && !b.lavaJump() && b.sprintHop()) nextHop = now + 1;   // no wait: jumps the tick it touches the ground
     }
 }

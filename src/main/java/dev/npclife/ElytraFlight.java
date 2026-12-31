@@ -1,0 +1,857 @@
+package dev.npclife;
+
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.HeightMap;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Tag;
+import org.bukkit.World;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Firework;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * Elytra flight for one NPC. Elytra on, a jump, a rocket, a steep climb, then it cruises well above the ground (climbing over or
+ * turning away from anything in the way) and comes down on a clear spot, where the chestplate goes back on.
+ * While it flies nothing else steers the NPC: marches, rings, fights and so on only tell it where to go.
+ */
+final class ElytraFlight {
+    private enum Phase { OFF, PREP, JUMP, CRUISE, LAND, DOWN }
+
+    private final Brain b;
+    private final Random rng = new Random();
+    private Phase phase = Phase.OFF;
+    private long now, phaseAt, nextAt, readyAt, walkUntil, rocketAt, softUntil, spotAt, lookAt, evadeUntil, evadeAgain, noHopUntil, noFlyUntil, pushedAt, nearSince, airSince, chestAt, scanAt, flipAt;
+
+    private Location goal;                      // where it's going
+    private Location spot;                      // the clear bit of ground it will come down on
+    private double wider;                       // no clear ground near the goal: looks this much further out
+    private Entity chase;                       // an enemy it flies to (the goal follows it)
+    private boolean stay;                       // doesn't land at the goal (more waypoints to come / the one it follows is in the air)
+    private double stayY = Double.NaN;          // ... at this height (NaN = the normal height above the ground)
+    private boolean resting;                    // has to come down now, whatever the march or ring wants; they carry on afterwards
+    private boolean landing;                    // told to come down
+    private boolean settle;                     // where it lands is its new home
+    private boolean outbound;                   // flying away from the spot to get room to turn in
+
+    private Location ring;                      // circling: round here ...
+    private double ringR, ringH;
+    private long ringUntil;                     // ... until then (Long.MAX_VALUE = until told to land)
+    private boolean ringFight;                  // ... and goes down on enemies it sees
+    private int ringDir = 1;
+
+    private double yaw, pitch, speed, cruiseY, height, phaseShift, evadeYaw, evadePitch;
+    private double climb, glide;                // how steep it goes up, how flat it comes down: a bit different every time
+    private int climbTicks;
+    private Firework rocket;
+    private Vector lastPos;
+    private int blocked, pushes, rounds, heldBefore = -1;
+    private double best;                        // closest it got to the goal so far ...
+    private long bestAt;                        // ... and when
+    private Location bestFor;
+
+    /** An order that couldn't start yet (eating, under a roof, mid-jump ...): tried again for a while. */
+    private Runnable pending;
+    private long pendingUntil, pendingAt, keptUntil;
+    private Runnable kept;
+    /** What /npcx army fly told it to do. If it comes down somewhere else by accident it tries again, a few times. */
+    private Runnable order, redo;
+    private int orderTries, redoFor;
+
+    ElytraFlight(Brain b) { this.b = b; }
+
+    static double cfg(String k, double d) { return NPCLifePlugin.get().getConfig().getDouble("elytra." + k, d); }
+
+    boolean active() { return phase != Phase.OFF; }
+    boolean circling() { return active() && ring != null; }
+    boolean landing() { return phase == Phase.LAND || phase == Phase.DOWN || (active() && landing); }
+    boolean gliding() { return phase == Phase.CRUISE || phase == Phase.LAND; }
+    /** No fall / wall damage: it's flying, or just came down. */
+    boolean soft() { return active() || now() < softUntil; }
+    void softFor(int ticks) { softUntil = Math.max(softUntil, now() + ticks); }
+
+    private void log(String line) { if (b.combat().logOn) CombatLog.write(b.npc(), now(), line); }
+    private static String at(Location l) { return l == null ? "-" : l.getBlockX() + "," + l.getBlockY() + "," + l.getBlockZ(); }
+    private static long now() { return NPCLifePlugin.get().brains().now(); }
+    private World world() { Entity e = b.body(); return e == null ? null : e.getWorld(); }
+    private void set(Phase p) { phase = p; phaseAt = now(); }
+    private long frozenAt = -1;
+    private Location frozenLoc;
+
+    /** Under the roof of a world like the Nether it's all caves, walls and lava: nobody flies in there, they walk. On top of that roof it's open sky. */
+    static boolean roofed(Location l) { return l.getWorld().hasCeiling() && l.getY() < l.getWorld().getLogicalHeight() - 1; }
+
+    // ------------------------------------------------------------------ asking for a flight
+    /** Far enough to be worth flying? */
+    boolean worth(Location to) {
+        Entity e = b.body();
+        if (e == null || !b.isFlyer() || to == null || to.getWorld() != e.getWorld()) return false;
+        Location at = e.getLocation();
+        if (roofed(at) || roofed(to)) return false;
+        if (flat(at, to) >= cfg("min-distance", 40)) return true;
+        // close by, but up on a tower / down a cliff: nobody walks there
+        double up = cfg("min-height-difference", 8);
+        return up > 0 && now() >= noHopUntil && Math.abs(to.getY() - at.getY()) >= up && Brain.feetOnBlock(e)
+                && Ground.standable(to.getWorld(), to.getX(), to.getZ(), to.getBlockY()) != null;
+    }
+
+    /** Flies there and lands, or changes course if it's already flying. False = it can't fly right now, so walk. */
+    boolean flyTo(Location to, Entity enemy) { return go(to, enemy, false, Double.NaN); }
+
+    /** The same, but stays in the air when it gets there (there's another waypoint after this one). */
+    boolean flyOver(Location to) { return go(to, null, true, Double.NaN); }
+
+    /** Flies along with someone who is in the air: a loose swarm round and a little behind them, at their pace. ang / r = its place in the ring. */
+    boolean flyWith(Location leader, double ang, double r) {
+        track(leader);
+        double out = 2 + r * 2, back = pace < MOVING ? 0 : Math.min(9, pace * 8) / pace;   // further apart than on the ground
+        double x = Math.cos(ang) * out - vx * back, z = Math.sin(ang) * out - vz * back, d = Math.hypot(x, z);
+        if (d < 7) { x = d < 0.1 ? 7 : x * 7 / d; z = z * 7 / Math.max(0.1, d); }   // never right in the leader's face
+        return go(leader.clone().add(x, 0, z), null, true, leader.getY() + 2 + Math.sin(phaseShift * 7) * 5);
+    }
+
+    private static final double MOVING = 0.35;
+    private double vx, vz, pace;                // which way and how fast the one it flies with (or hunts in the air) is going, in blocks per tick
+    private Location seen;
+    private long seenAt;
+
+    private void track(Location l) {
+        long n = now(), dt = n - seenAt;
+        if (seen != null && dt == 0) return;
+        if (seen == null || dt > 30 || seen.getWorld() != l.getWorld() || flat(seen, l) > dt * 4) { vx = 0; vz = 0; }   // starts, or it teleported
+        else {
+            double k = Math.min(0.5, dt * 0.08);
+            vx += ((l.getX() - seen.getX()) / dt - vx) * k;
+            vz += ((l.getZ() - seen.getZ()) / dt - vz) * k;
+        }
+        pace = Math.hypot(vx, vz);
+        seen = l.clone(); seenAt = n;
+    }
+
+    private boolean go(Location to, Entity enemy, boolean stayUp, double atY) {
+        if (to == null || to.getWorld() == null || !b.isFlyer() || to.getWorld() != world()) return false;
+        if (roofed(to)) { if (active()) land(); return active(); }                   // down there on foot
+        if (active()) {
+            if (resting || phase == Phase.DOWN) return true;                      // comes down first
+            if (phase == Phase.LAND && spot != null && (stayUp || flat(spot, to) > 24)) { set(Phase.CRUISE); spot = null; }   // it goes on: pulls up again
+            if (goal == null || goal.getWorld() != to.getWorld() || goal.distanceSquared(to) > 9) { if (phase != Phase.LAND) spot = null; wider = 0; }
+        } else {
+            if (!stayUp && !worth(to)) return false;
+            if (now() < (enemy != null ? readyAt : walkUntil)) return false;     // in a fight it stays on the ground for a bit; a march goes straight on
+            if (!takeOff(false, to)) return false;
+        }
+        goal = to.clone(); chase = enemy; stay = stayUp; stayY = atY; ring = null; landing = false; order = null;
+        return true;
+    }
+
+    /** Circles round a spot, like a patrol over a castle. seconds <= 0 = until told to land. False = will take off as soon as it can. */
+    boolean circle(Location c, double radius, double h, double seconds, boolean fight) {
+        orderTries = 0;
+        return circle(c, radius, h, seconds <= 0 ? Long.MAX_VALUE : now() + (long) (seconds * 20), fight);
+    }
+
+    private boolean circle(Location c, double radius, double h, long until, boolean fight) {
+        if (c.getWorld() != world() || !b.isFlyer() || until - now() < 40 || roofed(c)) return false;
+        if (!active() && !takeOff(true, null)) { later(() -> circle(c, radius, h, until, fight)); return false; }
+        pending = null;
+        order = () -> circle(c, radius, h, until, fight);
+        orderGoal = null;
+        ring = c.clone(); goal = c.clone(); spot = null; chase = null; stay = false; landing = false; resting = false;
+        ringR = radius * (0.75 + rng.nextDouble() * 0.5);
+        ringH = h * (0.7 + rng.nextDouble() * 0.7);
+        ringUntil = until;
+        ringFight = fight;
+        ringDir = rng.nextDouble() < 0.85 ? 1 : -1;
+        if (phase == Phase.LAND) set(Phase.CRUISE);
+        return true;
+    }
+
+    /** An order to fly to a spot, however close it is. False = will take off as soon as it can (from under a roof it goes on foot until it's outside). */
+    boolean order(Location to) { orderTries = 0; return orderTo(to); }
+
+    private boolean orderTo(Location to) {
+        if (!b.isFlyer() || to.getWorld() != world()) return false;
+        if (!active() && !takeOff(true, to)) {
+            later(() -> orderTo(to));
+            goTo = to;
+            if (roof) onFoot();
+            return false;
+        }
+        pending = null;
+        order = () -> orderTo(to);
+        orderGoal = to;
+        resting = false;
+        settle = true;
+        if (phase == Phase.LAND) set(Phase.CRUISE);
+        goal = to.clone(); chase = null; stay = false; ring = null; landing = false; spot = null; wider = 0;
+        return true;
+    }
+
+    private void later(Runnable r) { pending = r; pendingUntil = now() + 20 * 15; pendingAt = now() + 5; goTo = null; }
+
+    private Location goTo, orderGoal;           // where the waiting order / the order it's flying for takes it
+    private boolean roof;                       // no way up from where it stood when it last tried: a building, a cave, the Nether
+    boolean covered() { return !active() && roof; }
+
+    /** Walks there instead; like any march, it takes to the air on the way as soon as it can (and it's still far). */
+    private void onFoot() {
+        Location to = goTo;
+        pending = null; goTo = null;
+        if (to != null) NPCLifePlugin.get().march().walk(b.trait(), to);
+    }
+
+    /** A teammate calls for help, or a charge order: whatever it's flying for, it goes down on this enemy. */
+    void callDown(Entity v, boolean ordered) {
+        pending = null;
+        if (!active() || v == null || v.getWorld() != world() || (circling() && !ringFight && !ordered)) return;
+        if (resting || phase == Phase.DOWN) return;
+        ring = null;
+        go(v.getLocation(), v, false, Double.NaN);
+    }
+
+    /** Stops whatever it's flying for and comes down close to where it is. */
+    void land() {
+        pending = null;
+        Entity e = b.body();
+        if (!active() || e == null || frozen()) return;
+        if (phase == Phase.DOWN) { redo = null; order = null; return; }
+        if (phase == Phase.PREP) { chestAt = now() + 2; set(Phase.DOWN); return; }  // hasn't left yet
+        ring = null; stay = false; chase = null; landing = true; order = null;
+        if (phase == Phase.LAND) return;
+        Location at = e.getLocation();
+        double s = surface(at.getWorld(), at.getX(), at.getZ(), at.getY()), drop = Double.isNaN(s) ? 10 : Math.max(3, at.getY() - s), r = Math.toRadians(yaw);
+        goal = at.clone().add(-Math.sin(r) * drop, 0, Math.cos(r) * drop);          // a bit further on: a glide down, not a spiral
+        if (!Double.isNaN(s)) goal.setY(s);
+        spot = null; wider = 0;
+    }
+
+    /** Another order took over (or its march / ring ended): comes down, unless that order sends it on. */
+    void newOrder() { if (active() || pending != null) land(); }
+
+    /** The place it lands becomes its home (where it respawns). */
+    void settleWhenDown() { settle = true; }
+
+    /**
+     * Citizens takes an NPC out of the world and puts it straight back whenever its skin or name changes (skins load a few seconds
+     * after spawning, so that's often). The flight - or the wait for take-off - simply goes on from there.
+     */
+    boolean freeze() {
+        kept = pending; keptUntil = pendingUntil;
+        if (!active() || !(b.body() instanceof Player p) || p.isDead() || p.getHealth() <= 0) return false;
+        frozenAt = now();
+        frozenLoc = p.getLocation();
+        return true;
+    }
+
+    boolean frozen() { return frozenAt >= 0; }
+
+    /** It's back in the world. */
+    void thaw() {
+        if (kept != null && now() < keptUntil) { pending = kept; pendingUntil = keptUntil; pendingAt = now() + 10; }
+        kept = null;
+        if (frozenAt < 0) return;
+        Entity e = b.body();
+        boolean on = now() - frozenAt <= 100 && e instanceof Player && e.getWorld() == frozenLoc.getWorld() && e.getLocation().distance(frozenLoc) < 12;
+        frozenAt = -1;
+        if (!on) {                                                                  // that was a real despawn (its chunk was unloaded, say): starts again on the ground
+            boolean up = gliding() || phase == Phase.JUMP;
+            off();
+            if (up && e instanceof Player p) toGround(p);
+            return;
+        }
+        lastPos = null; blocked = 0; rocket = null; rocketAt = Math.min(rocketAt, now() + 5);
+        softFor(100);
+        if (gliding()) { Player p = (Player) e; ElytraGear.ensure(p); ElytraGear.wearElytra(p); p.setGliding(true); steer(p); }
+    }
+
+    /** Drops everything at once (teleported, despawned, shut down): no flight, chestplate on. */
+    void abort() {
+        pending = null; order = null; redo = null;
+        if (!active()) return;
+        softFor(200);
+        if (b.body() instanceof Player p && p.isValid()) {
+            p.setGliding(false);
+            p.setFallDistance(0f);
+            ElytraGear.wearChestplate(p);
+            holdWeapon(p);
+            if (!b.isFlyer()) ElytraGear.takeBack(p);
+        }
+        off();
+    }
+
+    /** The server is stopping: straight down to the ground, so nobody is saved in mid-air. */
+    void setDown() {
+        if (!(b.body() instanceof Player p) || !active()) return;
+        boolean up = gliding() || phase == Phase.JUMP;
+        abort();
+        if (up) toGround(p);
+    }
+
+    private void toGround(Player p) {
+        Location at = p.getLocation(), s = null;
+        for (int r = 0; r < 12 && s == null; r += 3) s = clearGround(at, r, at.getY());
+        if (s == null) return;
+        s.setYaw(at.getYaw());
+        p.teleport(s);
+        try { b.npc().getOrAddTrait(net.citizensnpcs.trait.CurrentLocation.class).setLocation(s); }      // that's where Citizens saves it
+        catch (Throwable ex) { /* it drops down (unhurt) after the restart instead */ }
+    }
+
+    private void off() {
+        dropRocket();
+        set(Phase.OFF);
+        goal = null; spot = null; chase = null; ring = null; stay = false; stayY = Double.NaN; lastPos = null; blocked = 0; wider = 0;
+        readyAt = now() + (long) (cfg("cooldown-seconds", 5) * 20);
+        walkUntil = resting ? readyAt : now() + 10;
+        resting = false; landing = false; settle = false;
+    }
+
+    private void dropRocket() {
+        if (rocket != null && rocket.isValid()) rocket.remove();
+        rocket = null;
+    }
+
+    private boolean takeOff(boolean ordered, Location to) {
+        long n = now();
+        if (n < nextAt || (n < noFlyUntil && !ordered)) return false;
+        if (!(b.body() instanceof Player p) || p.isDead() || p.isInWater() || p.isInsideVehicle() || b.eatingNow()) return false;
+        if (!Brain.feetOnBlock(p) || Los.inWeb(p) || b.combat().util.busy()) return false;
+        Location at = p.getLocation();
+        roof = roofed(at) || !openSky(p);
+        if (to != null && edge(at, to)) { nextAt = n + 40; return false; }          // the world isn't loaded that way: no point
+        if (roof) { nextAt = n + 30 + rng.nextInt(20); return false; }            // walks, looks again later
+        ElytraGear.refill(p);
+        if (Gear.count(p.getInventory(), Material.FIREWORK_ROCKET) == 0 || (!ElytraGear.wearing(p) && Gear.findSlot(p.getInventory(), Material.ELYTRA) < 0)) { nextAt = n + 200; return false; }
+        now = n;
+        set(Phase.PREP);
+        nextAt = n + 3 + rng.nextInt((int) Math.max(1, cfg("takeoff-spread-seconds", 1.5) * 20));   // a crowd goes up in a wave, not all in one tick
+        height = cfg("height", 22) * (0.75 + rng.nextDouble() * 0.7);
+        phaseShift = rng.nextDouble() * 6.28;
+        climb = -(52 + rng.nextDouble() * 18);
+        climbTicks = 11 + rng.nextInt(7);
+        glide = 1.2 + rng.nextDouble() * 0.9;
+        goal = at.clone(); spot = null; spotAt = 0; wider = 0; blocked = 0; lastPos = null; evadeUntil = 0; nearSince = n; rocket = null; rocketAt = 0; cruiseY = Double.NaN; pushes = 0; rounds = 0; outbound = false; bestFor = null; bestAt = n;
+        if (b.combat().shieldUp) b.combat().lowerShield();
+        if (b.navigator().isNavigating()) b.navigator().cancelNavigation();
+        return true;
+    }
+
+    /** Room to climb out: free straight up, and at a slant in at least one direction. */
+    private static boolean openSky(Player p) {
+        World w = p.getWorld();
+        Location eye = p.getEyeLocation();
+        if (eye.getY() > w.getMaxHeight() - 30) return false;
+        if (w.rayTraceBlocks(eye, new Vector(0, 1, 0), 14, FluidCollisionMode.ALWAYS, true) != null) return false;
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI / 4;
+            if (w.rayTraceBlocks(eye, new Vector(Math.cos(a) * 0.5, 0.87, Math.sin(a) * 0.5), 22, FluidCollisionMode.ALWAYS, true) == null) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ every tick
+    /** An order that's still waiting for a chance to take off. */
+    void retry(long tick) {
+        if (pending == null || tick < pendingAt) return;
+        Runnable r = pending;
+        long until = pendingUntil;
+        if (!b.isFlyer()) { pending = null; return; }
+        if (tick > until) { onFoot(); return; }                                      // no chance to take off: on foot then
+        pending = null;
+        r.run();
+        if (pending != null) pendingUntil = until;                                 // still can't: keeps its deadline
+    }
+
+    /** On the ground: an elytra soldier has its things and wears its chestplate (e.g. after a restart). */
+    void idle(Player p, long tick) {
+        if (!b.isFlyer()) return;
+        if (tick % 40 != b.npc().getId() % 40 || active()) return;
+        ElytraGear.refill(p);
+        if (ElytraGear.wearing(p) && Brain.feetOnBlock(p)) ElytraGear.wearChestplate(p);
+    }
+
+    /** Returns true while this NPC is flying (everything else stands aside). */
+    boolean tick(Player p, long tick) {
+        now = tick;
+        if (!active()) return false;
+        if (p.isDead()) { off(); return false; }
+        if (goal == null || goal.getWorld() != p.getWorld()) { abort(); return false; }
+        if (b.navigator().isNavigating()) b.navigator().cancelNavigation();
+        p.setFallDistance(0f);
+        switch (phase) {
+            case PREP -> {
+                if (now < nextAt) return true;
+                if (!ElytraGear.wearElytra(p)) { off(); return false; }
+                heldBefore = p.getInventory().getHeldItemSlot();
+                Gear.holdMaterial(p.getInventory(), Material.FIREWORK_ROCKET);
+                Vector to = goal.toVector().subtract(p.getLocation().toVector());
+                yaw = clearYaw(p, (to.getX() * to.getX() + to.getZ() * to.getZ() < 4 ? p.getLocation().getYaw() : yawOf(to.getX(), to.getZ())) + (rng.nextDouble() - 0.5) * 24);
+                pitch = -20;
+                HeadUtil.apply(p, (float) yaw, (float) pitch, false);
+                b.launched(60);
+                p.setVelocity(new Vector(0, 0.5, 0));
+                set(Phase.JUMP);
+            }
+            case JUMP -> {
+                if (now - phaseAt < 5) return true;                               // up off the ground, then spread the wings
+                p.setGliding(true);
+                speed = 0.5;
+                pitch = climb;
+                airSince = now;
+                set(Phase.CRUISE);
+                log("ELYTRA take-off -> " + (ring != null ? "circling " + at(ring) : at(goal)) + (chase != null ? " (" + chase.getName() + ")" : ""));
+                fire(p);
+                steer(p);
+            }
+            case CRUISE, LAND -> fly(p);
+            case DOWN -> {
+                if (!Brain.feetOnBlock(p) && ElytraGear.wearing(p) && !p.isInWater() && deepBelow(p)) {   // slid off a wall or a ledge: wings open again
+                    p.setGliding(true);
+                    speed = 0.5; pitch = 25; lastPos = null; blocked = 0;
+                    spot = null; spotAt = 0; landing = true; stay = false; ring = null;
+                    if (goal == null || flat(goal, p.getLocation()) > 40) goal = p.getLocation();
+                    set(Phase.CRUISE);
+                    steer(p);
+                    return true;
+                }
+                if (now < chestAt || (!Brain.feetOnBlock(p) && now - phaseAt < 40)) return true;
+                if (goal != null && Math.abs(goal.getY() - p.getLocation().getY()) >= cfg("min-height-difference", 8)) noHopUntil = now + 20 * 30;   // couldn't get to that height: doesn't keep trying
+                ElytraGear.wearChestplate(p);                                     // on the ground: chestplate back on, weapon in hand
+                holdWeapon(p);
+                if (!b.isFlyer()) ElytraGear.takeBack(p);                         // became a normal soldier on the way
+                if (settle) b.trait().setCenter(p.getLocation());
+                Entity foe = chase;
+                Runnable again = redo;
+                redo = null;
+                off();
+                if (again != null) { log("ELYTRA: not there yet - goes on in a moment"); pending = again; goTo = orderGoal; pendingAt = now + 10; pendingUntil = now + redoFor; }
+                b.combat().landed(foe);
+                return false;
+            }
+            default -> { return false; }
+        }
+        return active();
+    }
+
+    private void holdWeapon(Player p) {
+        if (heldBefore >= 0 && p.getInventory().getItemInMainHand().getType() == Material.FIREWORK_ROCKET) p.getInventory().setHeldItemSlot(heldBefore);
+        heldBefore = -1;
+    }
+
+    private void fly(Player p) {
+        World w = p.getWorld();
+        Location at = p.getLocation();
+        if (!ElytraGear.wearing(p)) { ElytraGear.ensure(p); if (!ElytraGear.wearElytra(p)) { abort(); return; } }   // got a new kit in mid-air
+        if (now % 200 == 0) ElytraGear.repair(p);
+        if (now - airSince > 12 && touching(p, at)) { if (!pushOff(p, at)) touchDown(p); return; }
+        if (p.isInWater()) { touchDown(p); return; }
+        if (!p.isGliding()) p.setGliding(true);
+
+        // is it really getting anywhere? (a wall, a corner, a crowd)
+        if (lastPos != null) {
+            double went = at.toVector().distance(lastPos);
+            if (went < speed * 0.3) { blocked++; speed = Math.max(0.45, speed * 0.8); } else blocked = Math.max(0, blocked - 2);
+            if (blocked == 8 || blocked == 30) { double[] o = around(p, yaw + 180); evadeYaw = o[0]; evadePitch = o[1]; evadeUntil = now + 14; }   // bumped into something: turns away
+            if (blocked > 60) {                                                      // can't get out of there: down to the ground, and no more flying for a while
+                log("ELYTRA stuck - dropping down");
+                Runnable again = orderTries < 3 ? order : null;
+                abort();
+                noFlyUntil = now + 20 * 20;
+                if (again != null) { orderTries++; pending = again; goTo = orderGoal; pendingAt = now + 100; pendingUntil = now + 20 * 25; }
+                return;
+            }
+        }
+        lastPos = at.toVector();
+        if (now - airSince > cfg("max-air-seconds", 120) * 20 && ring == null && !(stay && !Double.isNaN(stayY)) && !resting) rest(true);
+
+        targets(p, at);
+        // not getting any closer to where it's going (a cave, a walled-in goal): comes down here and walks, instead of flying about lost
+        if (ring != null || stay || resting || phase == Phase.LAND) bestAt = now;
+        else {
+            if (bestFor != goal) { if (bestFor == null || bestFor.getWorld() != goal.getWorld() || flat(bestFor, goal) > 6) { best = Double.MAX_VALUE; bestAt = now; } bestFor = goal; }
+            double left = flat(at, goal);
+            if (left < best - 3) { best = left; bestAt = now; }
+            if (now - bestAt > 20 * 20) { log("ELYTRA: getting no closer - landing here"); rest(false); noFlyUntil = now + 20 * 30; return; }
+        }
+
+        double dx, dz;
+        if (ring != null) {
+            // a loose swarm, not satellites: everyone's own circle is a bit off-centre and keeps growing and shrinking
+            double cx = ring.getX() + Math.cos(phaseShift * 5) * ringR * 0.18, cz = ring.getZ() + Math.sin(phaseShift * 5) * ringR * 0.18;
+            double r = ringR * (1 + 0.2 * Math.sin(now / 90.0 + phaseShift * 2));
+            double a = Math.atan2(at.getZ() - cz, at.getX() - cx) + ringDir * Math.min(1.0, 9 / Math.max(6, r));
+            dx = cx + Math.cos(a) * r - at.getX();
+            dz = cz + Math.sin(a) * r - at.getZ();
+        } else {
+            Location to = spot != null ? spot : goal;
+            dx = to.getX() - at.getX(); dz = to.getZ() - at.getZ();
+        }
+        boolean with = ring == null && stay && !Double.isNaN(stayY);               // flying along with someone, or on the tail of an enemy in the air
+        double keep = 0;                                                           // the speed it takes to stay with them
+        if (with) {
+            if (pace < MOVING) keep = 0.8 + (Math.hypot(dx, dz) - 14) * 0.03;
+            else {
+                keep = pace + (dx * vx + dz * vz) / pace * 0.04;                   // behind its place: faster; ahead of it: slower
+                dx += vx * 22; dz += vz * 22;                                      // heads for where they're going to be, not for where they are
+            }
+            keep = Math.max(0.7, Math.min(2.3, keep));
+        }
+        double flat = Math.hypot(dx, dz), wantYaw = flat < 0.5 ? yaw : yawOf(dx, dz), wantPitch;
+        if (phase == Phase.CRUISE && now % 10 == 0 && flat > 16) {
+            double f = Math.min(1, EDGE / flat);
+            if (!open(w, at.getX() + dx * f, at.getZ() + dz * f)) {                 // the world isn't loaded (or ends) further on
+                if (ring != null) { if (now >= flipAt) { flipAt = now + 100; ringDir = -ringDir; } }
+                else { log("ELYTRA: the world isn't loaded ahead - landing here"); rest(true); return; }
+            }
+        }
+        if (Double.isNaN(cruiseY) || now % 4 == b.npc().getId() % 4) cruiseY = cruiseHeight(w, at, dx, dz, flat);
+
+        boolean boosting = rocket != null && rocket.isValid();
+        if (phase == Phase.CRUISE) {
+            double err = cruiseY - at.getY();
+            wantYaw += Math.sin(now / 35.0 + phaseShift) * Math.min(6, flat / 8);    // nobody flies along a ruler
+            // on a rocket it climbs; without one it glides and slowly sinks, until it's time for the next rocket
+            wantPitch = Math.max(boosting ? -58 : 3, Math.min(32, -Math.toDegrees(Math.atan2(boosting ? err + 3 : err, 24))));
+            if (now - airSince < climbTicks) { wantPitch = climb; wantYaw = yaw; }   // a steep climb straight off the ground
+            else if (ring == null) {
+                if (stay ? flat < 12 && !(with && pace >= MOVING) : spot == null && flat < 20) wantYaw = yaw + 5 * ringDir;   // waiting up there: circles instead of standing in the air
+                if (!stay) {
+                    if (spot == null && now >= spotAt) findSpot(at);
+                    double near = spot == null ? 99 : flat(spot, at), drop = spot == null ? 0 : at.getY() - spot.getY();
+                    if (near > 40) nearSince = now;
+                    if (spot != null && now - airSince > 20) {
+                        double off = Math.abs(HeadUtil.wrap((float) (yawOf(spot.getX() - at.getX(), spot.getZ() - at.getZ()) - yaw)));
+                        boolean in = near >= drop * 0.65 && near < Math.max(10, drop * glide) && off < 40;   // a normal glide down, straight ahead of it
+                        boolean dive = near < 5 && drop > 4 && now - nearSince > 25;                         // between walls, or it took off right here: from above, straight down
+                        // already beside it and not pointing at it: flies out a bit first and then turns in, or it would circle round it forever
+                        if (!outbound && near < 20 && off > 55) outbound = true;
+                        if (outbound && (near > 27 || now < evadeUntil)) outbound = false;
+                        if (outbound) wantYaw = yaw;
+                        if (now - nearSince > 20 * 12) { spot = null; spotAt = 0; wider += 8; nearSince = now; }   // just can't get in there: another spot
+                        else if ((in || dive) && lineClear(at, spot)) {
+                            dropRocket();                                           // no thrust while coming down
+                            boosting = false;
+                            set(Phase.LAND);
+                            log("ELYTRA " + (in ? "coming down on " : "diving on ") + at(spot));
+                        }
+                    }
+                }
+            }
+            boolean slow = with && speed < keep - 0.15;                             // the one it flies with is getting away
+            if (phase == Phase.CRUISE && !boosting && now >= rocketAt - (slow ? 35 : 0) && (slow || speed < (with ? 0.7 : 0.8) || err > 6)) fire(p);
+        } else {                                                                   // coming down on the spot
+            double drop = at.getY() - spot.getY(), off = Math.abs(HeadUtil.wrap((float) (wantYaw - yaw)));
+            wantPitch = Math.max(-10, Math.min(87, Math.toDegrees(Math.atan2(drop - 0.2, Math.max(0.1, flat)))));
+            if ((now - phaseAt > 20 * 6 || (flat < 10 && off > 80 && drop < flat * 1.2)) && now >= lookAt) {   // going to miss it: the clear ground right ahead will do
+                lookAt = now + 10;
+                if (drop > 7 && rounds < 2 && !resting) { rounds++; nearSince = now; set(Phase.CRUISE); steer(p); return; }   // missed it and still high up: goes round again
+                double r = Math.toRadians(yaw), ahead = Math.max(3, drop * 0.8);
+                Location s = clearGround(new Location(w, at.getX() - Math.sin(r) * ahead, spot.getY(), at.getZ() + Math.cos(r) * ahead), 2, at.getY());
+                if (s != null) spot = s;
+            }
+            if (now - phaseAt > 20 * 15) { wantPitch = 45; wantYaw = yaw + 8; }        // still up: spirals down where it is
+        }
+
+        // something in the way?
+        if ((now & 1) == 0 && !(phase == Phase.LAND && flat < 12)) {
+            double look = 6 + speed * 15, d = clear(p, yaw, pitch, look);
+            boolean hit = d < look && !(phase == Phase.LAND && d > at.distance(spot) - 4);
+            if (!hit && now >= evadeUntil && now - evadeUntil < 40 && clear(p, wantYaw, Math.min(wantPitch, 0), 14) < 14) {   // still alongside the wall it turned away from: doesn't turn back into it
+                evadeUntil = now + 4;
+                evadePitch = Math.max(evadePitch, -12);
+            }
+            if (hit && (now >= evadeUntil || (d < 9 && now >= evadeAgain))) {
+                double[] o = around(p, yaw);
+                evadeYaw = o[0]; evadePitch = o[1];
+                evadeUntil = now + 8;
+                evadeAgain = now + 4;
+                log("ELYTRA obstacle in " + (int) d + " blocks: turning " + (int) HeadUtil.wrap((float) (evadeYaw - yaw)) + ", pitch " + (int) evadePitch);
+                if (evadePitch < -15 && !boosting && now >= rocketAt - 10) fire(p);
+            }
+        }
+        if (now < evadeUntil) { wantYaw = evadeYaw; wantPitch = evadePitch; }
+
+        boosting = rocket != null && rocket.isValid();
+        double turn = now < evadeUntil ? 11 : phase == Phase.LAND ? (pitch > 60 ? 16 : 8) : with || (ring == null && !stay && flat < 30) ? 7.5 : 5;   // tighter turns when it's nearly there
+        yaw = HeadUtil.wrap((float) (yaw + clamp(HeadUtil.wrap((float) (wantYaw - yaw)) * 0.35, turn)));
+        pitch += clamp((wantPitch - pitch) * 0.3, now < evadeUntil || phase == Phase.LAND ? 10 : 5);
+
+        double sin = Math.sin(Math.toRadians(pitch)), top = cfg("speed", 1.45), cap = Math.max(1.7, top + 0.2), floor = 0.5;   // sin > 0 = nose down
+        if (with) { top = keep; cap = Math.max(0.9, keep + 0.25); }                // as fast as the one it flies with
+        if (boosting) speed += (top - speed) * 0.13;
+        else speed += sin * (sin > 0 ? 0.05 : 0.06) - (with && speed > keep + 0.1 ? 0.03 : 0.006);
+        if (phase == Phase.CRUISE && ring == null && !stay && spot != null && flat < 45 && now - airSince > climbTicks) cap = Math.min(cap, 1.05);   // nearly there: no need to race
+        if (phase == Phase.LAND) { cap = Math.min(pitch > 60 ? 0.85 : 1.2, 0.42 + at.distance(spot) * 0.035); floor = 0.4; }   // slows down before it touches the ground
+        if (phase == Phase.LAND && now - evadeUntil < 40) cap = Math.min(cap, 0.7);   // tight in there: slower, so it can turn
+        speed = speed > cap ? Math.max(cap, speed - 0.09) : Math.max(floor, speed);
+        steer(p);
+        if (boosting) trail(p, at);
+    }
+
+    /** Has to come down here, whatever its march or ring wants; they carry on once it's on the ground. */
+    private void rest(boolean goOn) {
+        Runnable again = goOn ? order : null;
+        land();
+        resting = true;
+        if (again != null) { redo = again; redoFor = 20 * 60 * 10; }                // an order to fly far: goes on after a rest / as soon as the world is loaded further on
+    }
+
+    private void steer(Player p) {
+        HeadUtil.apply(p, (float) yaw, (float) pitch, false);
+        p.setVelocity(dir(yaw, pitch).multiply(speed));
+        b.launched(20);
+    }
+
+    /** Follows a moving enemy, ends a timed patrol, and goes down on enemies it sees while patrolling. */
+    private void targets(Player p, Location at) {
+        if (now < scanAt) return;
+        if (chase != null) {
+            scanAt = now + 10;
+            if (!chase.isValid() || chase.isDead() || chase.getWorld() != p.getWorld()) { chase = null; stay = false; stayY = Double.NaN; return; }
+            Location c = chase.getLocation();
+            boolean up = chase instanceof LivingEntity le && le.isGliding();         // it's flying too: stays on its tail until it lands
+            if (up && !resting) {
+                track(c);
+                if (phase == Phase.LAND) set(Phase.CRUISE);
+                stay = true; stayY = c.getY() + 2; spot = null;
+                goal = pace < MOVING ? c : c.clone().subtract(vx / pace * 5, 0, vz / pace * 5);
+            }
+            else if (phase == Phase.CRUISE && (stay || goal.distanceSquared(c) > 36)) { stay = false; stayY = Double.NaN; goal = c; spot = null; spotAt = 0; }
+        } else if (ring != null) {
+            if (now >= ringUntil) {
+                Location c = ring;
+                land();
+                goal = new Location(c.getWorld(), c.getX() + (rng.nextDouble() - 0.5) * ringR, c.getY(), c.getZ() + (rng.nextDouble() - 0.5) * ringR);
+                return;
+            }
+            scanAt = now + 20 + rng.nextInt(20);
+            if (!ringFight || !b.trait().combatOn() || b.combat().suppressed) return;
+            Entity foe = b.combat().foeFor(p, cfg("patrol-attack-range", 60));
+            if (foe != null) { log("ELYTRA patrol: going down on " + foe.getName()); ring = null; go(foe.getLocation(), foe, false, Double.NaN); }
+        }
+    }
+
+    // ------------------------------------------------------------------ rockets
+    private void fire(Player p) {
+        if (Gear.count(p.getInventory(), Material.FIREWORK_ROCKET) <= 1) ElytraGear.refill(p);
+        int s = Gear.findSlot(p.getInventory(), Material.FIREWORK_ROCKET);
+        if (s < 0) { rocketAt = now + 200; if (phase == Phase.CRUISE && !landing) rest(false); return; }   // out of rockets: glides down
+        if (p.getInventory().getItemInMainHand().getType() != Material.FIREWORK_ROCKET) {   // rockets in hand, like a player
+            if (heldBefore < 0) heldBefore = p.getInventory().getHeldItemSlot();
+            if (Gear.hold(p.getInventory(), s)) s = p.getInventory().getHeldItemSlot();
+        }
+        ItemStack one = p.getInventory().getItem(s).clone();
+        one.setAmount(1);
+        try { rocket = p.fireworkBoost(one); } catch (IllegalStateException ex) { rocket = null; }
+        if (rocket == null) { rocketAt = now + 10; return; }
+        Gear.consume(p.getInventory(), s, 1);
+        p.swingMainHand();
+        rocketAt = now + 45 + rng.nextInt(15);
+    }
+
+    /** The rocket's own sparks are only drawn close by; these can be seen from far away as well. */
+    private void trail(Player p, Location at) {
+        if ((now & 1) != 0 || !NPCLifePlugin.get().getConfig().getBoolean("elytra.particles", true)) return;
+        Vector back = dir(yaw, pitch).multiply(-0.6);
+        p.getWorld().spawnParticle(Particle.FIREWORK, at.getX() + back.getX(), at.getY() + 0.4 + back.getY(), at.getZ() + back.getZ(), 1, 0.1, 0.1, 0.1, 0.03, null, true);
+    }
+
+    // ------------------------------------------------------------------ geometry
+    private static double flat(Location a, Location c) { return Math.hypot(a.getX() - c.getX(), a.getZ() - c.getZ()); }
+    private static double clamp(double v, double m) { return Math.max(-m, Math.min(m, v)); }
+    private static double yawOf(double dx, double dz) { return Math.toDegrees(Math.atan2(-dx, dz)); }
+
+    private static Vector dir(double yaw, double pitch) {
+        double y = Math.toRadians(yaw), q = Math.toRadians(pitch);
+        return new Vector(-Math.sin(y) * Math.cos(q), -Math.sin(q), Math.cos(y) * Math.cos(q));
+    }
+
+    /** It can fly there: the world is loaded there, and it's inside the world border. */
+    private static boolean open(World w, double x, double z) {
+        return w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4) && w.getWorldBorder().isInside(new Location(w, x, 64, z));
+    }
+
+    /** The world isn't loaded far enough in that direction to fly there (nobody is close enough). */
+    private static boolean edge(Location at, Location to) {
+        double d = flat(at, to), f = Math.min(1, EDGE / Math.max(1, d));
+        return !open(at.getWorld(), at.getX() + (to.getX() - at.getX()) * f, at.getZ() + (to.getZ() - at.getZ()) * f);
+    }
+    private static final double EDGE = 64;
+
+    /** On the ground at the edge of the loaded world with a flight still to go: stays there until someone comes closer. */
+    boolean waitsFor(Location to) {
+        Entity e = b.body();
+        return e != null && !active() && worth(to) && edge(e.getLocation(), to);
+    }
+
+    /** How far it's free in that direction (up to max), as wide as its wings and as tall as its body. Unloaded land counts as a wall. */
+    private static double clear(Player p, double yaw, double pitch, double max) {
+        World w = p.getWorld();
+        Vector d = dir(yaw, pitch);
+        Location a = p.getLocation();
+        for (double st = 8; st <= max; st += 8)
+            if (!w.isChunkLoaded((int) Math.floor(a.getX() + d.getX() * st) >> 4, (int) Math.floor(a.getZ() + d.getZ() * st) >> 4)) { max = st - 8; break; }
+        double best = max, y = Math.toRadians(yaw), sx = Math.cos(y) * 0.9, sz = Math.sin(y) * 0.9;
+        Location mid = a.clone().add(0, 0.4, 0);
+        for (Location from : new Location[]{mid, a.clone().add(sx, 0.4, sz), a.clone().add(-sx, 0.4, -sz), a.clone().add(0, 1.2, 0), a.clone().add(0, -0.1, 0)}) {
+            if (from != mid && !from.getBlock().isPassable()) continue;             // brushing a wall or a ceiling: that point is inside it, and would make every direction look blocked
+            RayTraceResult r = w.rayTraceBlocks(from, d, Math.max(0.5, best), FluidCollisionMode.ALWAYS, true);
+            if (r != null) best = Math.min(best, r.getHitPosition().distance(from.toVector()));
+        }
+        return best;
+    }
+
+    /** The best way round an obstacle: up and over if that's free, else the freest side. */
+    private static double[] around(Player p, double yaw) {
+        double bestS = Double.NEGATIVE_INFINITY, by = yaw, bp = -50;
+        for (double pi : new double[]{-35, -58, -5, 25, 50})
+            for (double dy : new double[]{0, 35, -35, 75, -75, 120, -120}) {
+                double s = clear(p, yaw + dy, pi, 24) - Math.abs(dy) * 0.06 - (pi > 0 ? 3 + pi * 0.08 : 0);
+                if (s > bestS) { bestS = s; by = yaw + dy; bp = pi; }
+            }
+        return new double[]{by, bp};
+    }
+
+    private static double clearYaw(Player p, double want) {
+        for (double dy : new double[]{0, 40, -40, 80, -80, 130, -130, 180}) if (clear(p, want + dy, -60, 20) >= 20) return want + dy;
+        return want;
+    }
+
+    /** Top of the land there (treetops, roofs and water included). NaN = void or not loaded. */
+    private static double surface(World w, double x, double z, double fromY) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return Double.NaN;
+        int y = w.getHighestBlockYAt(bx, bz, HeightMap.MOTION_BLOCKING);
+        return y < w.getMinHeight() ? Double.NaN : y + 1;
+    }
+
+    private double cruiseHeight(World w, Location at, double dx, double dz, double flat) {
+        double len = Math.max(0.01, flat), top = Double.NEGATIVE_INFINITY;
+        for (double st = 0; st <= Math.min(72, flat + 8); st += 6) {
+            double s = surface(w, at.getX() + dx / len * st, at.getZ() + dz / len * st, at.getY());
+            if (!Double.isNaN(s)) top = Math.max(top, s);
+        }
+        double h;
+        if (top == Double.NEGATIVE_INFINITY) h = ring != null ? ring.getY() + ringH : Math.max(at.getY(), goal.getY() + 10);   // nothing but void: keeps its height
+        else if (ring != null) h = Math.max(top + 6, ring.getY() + ringH * (1 + 0.22 * Math.sin(now / 75.0 + phaseShift * 3)));
+        else if (stay && !Double.isNaN(stayY)) h = Math.max(top + 5, stayY);
+        else h = top + (stay ? height : Math.min(height, 7 + flat * 0.2));          // a short hop stays lower
+        return Math.min(h, w.getMaxHeight() - 8);
+    }
+
+    // ------------------------------------------------------------------ landing
+    /** Spots other soldiers are about to land on (block -> until when), so a crowd doesn't come down on one block. */
+    private static final Map<Long, Long> taken = new HashMap<>();
+
+    /** Picks where to come down near the goal; looks further and further out if there's nothing (a lake, a forest, the void). */
+    private void findSpot(Location at) {
+        spotAt = now + 15 + rng.nextInt(10);
+        if (flat(at, goal) > 150) return;                                          // still a long way off
+        spot = clearGround(goal, (chase != null ? 4 : 0) + wider, at.getY());        // next to an enemy, not on its head
+        if (spot == null && flat(at, goal) < 60) {
+            wider += 9;
+            if (wider > 110) { wider = 0; if (landing && now - phaseAt > 20 * 40) { spot = goal.clone(); } }   // really nothing anywhere: down it goes
+        }
+    }
+
+    /** Clear open ground at least minR from there, at about the same height if possible: not water, lava, a treetop, beside a portal, or taken. */
+    private Location clearGround(Location to, double minR, double fromY) {
+        World w = to.getWorld();
+        Location any = null;
+        long n = now();
+        if (taken.size() > 400) taken.values().removeIf(t -> t < n);
+        for (int i = 0; i < 26; i++) {
+            double r = i == 0 && minR == 0 ? 0 : minR + i * 0.5 + rng.nextDouble() * 2, a = rng.nextDouble() * Math.PI * 2;
+            double x = to.getX() + Math.cos(a) * r, z = to.getZ() + Math.sin(a) * r, s = surface(w, x, z, fromY);
+            if (Double.isNaN(s)) continue;
+            int bx = (int) Math.floor(x), bz = (int) Math.floor(z), y = (int) Math.floor(s + 0.01);
+            Long t = taken.get(key(bx, bz));
+            if (t != null && t > n) continue;
+            if (w.getHighestBlockYAt(bx, bz, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1 != y) continue;   // a treetop
+            Location l = Ground.safe(w, x, z, y, true);
+            if (l == null || Math.abs(l.getY() - y) > 1) continue;
+            if (Math.abs(l.getY() - to.getY()) <= 5) { any = l; break; }
+            if (any == null) any = l;                                               // clear, but on a roof / much lower: only if nothing better turns up
+        }
+        if (any != null) taken.put(key(any.getBlockX(), any.getBlockZ()), n + 100);
+        return any;
+    }
+
+    private static long key(int x, int z) { return ((long) x << 32) ^ (z & 0xffffffffL); }
+
+    private static boolean deepBelow(Player p) {
+        return p.getWorld().rayTraceBlocks(p.getLocation().add(0, 0.1, 0), new Vector(0, -1, 0), 4, FluidCollisionMode.ALWAYS, true) == null;
+    }
+
+    private boolean touching(Player p, Location at) {
+        if (pitch < -12 && phase != Phase.LAND) return false;                      // climbing
+        if (Brain.feetOnBlock(p)) return true;
+        return at.getWorld().rayTraceBlocks(at.clone().add(0, 0.1, 0), new Vector(0, -1, 0), 0.75, FluidCollisionMode.NEVER, true) != null;
+    }
+
+    /**
+     * Touched something. Down in a treetop (nobody can walk down from there), or it only brushed a wall, a roof or a hill on the way
+     * to somewhere else: pushes off again. False = this is where it lands.
+     */
+    private boolean pushOff(Player p, Location at) {
+        if (now - pushedAt > 200) pushes = 0;
+        if (pushes >= 5) return false;
+        boolean leaves = false, onTheWay = false;
+        for (double dy : new double[]{0.2, 0.9, 1.6}) if (Tag.LEAVES.isTagged(at.clone().subtract(0, dy, 0).getBlock().getType())) leaves = true;
+        if (!landing && !resting) {
+            if (phase == Phase.CRUISE) onTheWay = ring != null || stay || flat(at, goal) > 12 || Math.abs(at.getY() - goal.getY()) > 5;
+            else onTheWay = flat(at, spot) > (chase != null ? 20 : 14) || Math.abs(at.getY() - spot.getY()) > 5;
+        }
+        if (!leaves && !onTheWay) return false;
+        double out = Double.NaN;
+        for (double dy : new double[]{0, 40, -40, 80, -80, 130, -130, 180}) if (clear(p, yaw + dy, -60, 9) >= 9) { out = yaw + dy; break; }
+        if (Double.isNaN(out)) return false;                                        // no room to get away
+        pushes++;
+        pushedAt = now;
+        log(leaves ? "ELYTRA in a treetop: off again" : "ELYTRA touched something on the way: off again");
+        set(Phase.CRUISE);
+        spot = null; spotAt = 0; outbound = false;
+        if (leaves) wider += 4;
+        speed = 0.7; pitch = -58; yaw = HeadUtil.wrap((float) out);
+        climbTicks = 9; airSince = now;                                             // like a fresh take-off, without the jump
+        evadeUntil = 0;
+        fire(p);
+        steer(p);
+        return true;
+    }
+
+    /** Nothing between it and the spot, so it can go straight down to it. */
+    private boolean lineClear(Location at, Location to) {
+        Vector v = to.toVector().add(new Vector(0, 0.6, 0)).subtract(at.toVector());
+        double len = v.length();
+        if (len < 4) return true;
+        return at.getWorld().rayTraceBlocks(at, v.multiply(1 / len), len - 1, FluidCollisionMode.NEVER, true) == null;
+    }
+
+    private void touchDown(Player p) {
+        Location at = p.getLocation();
+        dropRocket();
+        p.setGliding(false);
+        p.setFallDistance(0f);
+        p.setVelocity(dir(yaw, 0).multiply(Math.min(0.25, speed * 0.4)).setY(-0.15));   // a step or two to run it out
+        HeadUtil.apply(p, (float) yaw, 5f, false);
+        softFor(60);
+        chestAt = now + 2 + rng.nextInt(4);
+        if (redo == null && !landing && !resting && order != null && orderTries < 3 && (ring != null || spot == null || flat(at, spot) > 9 || Math.abs(at.getY() - spot.getY()) > 5)) {
+            redo = order;                                                           // came down by accident: tries again
+            redoFor = 20 * 20;
+            orderTries++;
+        }
+        log("ELYTRA landed at " + at(p.getLocation()) + (spot != null ? " (aimed for " + at(spot) + ")" : "") + " after " + (now - airSince) / 20 + " s" + (p.isInWater() ? " IN WATER" : ""));
+        set(Phase.DOWN);
+    }
+}

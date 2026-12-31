@@ -203,9 +203,15 @@ final class KitManager {
         slot(eq, "HELMET", armor[3]);
         slot(eq, "OFF_HAND", k.offhand);
         slot(eq, "HAND", k.storage[0]);
+        if (npc.hasTrait(LifeTrait.class)) {
+            LifeTrait t = npc.getOrAddTrait(LifeTrait.class);
+            boolean up = t.brain().flight.gliding();
+            if (t.flyer() || up) ElytraGear.ensure(p);                           // elytra soldiers always get their elytra + rockets
+            if (up) ElytraGear.wearElytra(p);                                    // in the air right now: keeps its wings on
+        }
     }
 
-    private static void slot(Equipment eq, String name, ItemStack it) {
+    static void slot(Equipment eq, String name, ItemStack it) {
         try { eq.set(Equipment.EquipmentSlot.valueOf(name), it == null ? new ItemStack(Material.AIR) : it.clone()); }
         catch (IllegalArgumentException ex) { /* slot name not present on this Citizens build */ }
     }

@@ -677,6 +677,24 @@ final class Combat {
         return my != null && ct != null && NPCLifePlugin.get().teams().areHostile(my, ct);
     }
 
+    /** Back on the ground after flying to an enemy (or anywhere else): picks the fight up from here. */
+    void landed(Entity foe) {
+        long n = NPCLifePlugin.get().brains().now();
+        now = n;
+        lastSeenTarget = n;
+        decisionUntil = 0;
+        if (foe != null && foe.isValid() && !foe.isDead() && t.combatOn()) { if (target == foe) lastKnown = foe.getLocation().clone(); else alertTarget(foe); }
+        if (target != null) restoreWeaponLater(1);
+    }
+
+    /** Who an NPC that is flying (so its fight AI isn't running) should go for: whoever is hitting it, else the nearest enemy in range. */
+    Entity foeFor(Player self, double range) {
+        me = self;
+        long n = NPCLifePlugin.get().brains().now();
+        if (revenge != null && n < revengeUntil && revenge.isValid() && !revenge.isDead() && revenge.getWorld() == self.getWorld() && dist(self, revenge) < range * 2) return revenge;
+        return nearestHostile(range);
+    }
+
     Entity nearestHostile(double range) {
         String myTeam = t.team();
         if (myTeam == null || me == null) return null;
@@ -844,6 +862,7 @@ final class Combat {
         if (prof == null || me == null || v == null || !v.isValid() || suppressed) return;
         long n = NPCLifePlugin.get().brains().now();
         if (n < calmUntil && (v.getWorld() != me.getWorld() || dist(me, v) > cfg("retreat-calm-view", 8))) return;   // retreating / just retreated
+        if (brain.flight.circling()) brain.flight.callDown(v, false);            // on patrol up there: comes down to help
         if (target == v) { alertUntil = Math.max(alertUntil, n + 20 * 40); return; }
         if (target != null && dist(me, target) < dist(me, v) * 0.7) return;     // already busy with something much closer
         alertUntil = n + 20 * 40;
@@ -933,6 +952,7 @@ final class Combat {
 
     private void pathTo(Location goal0, boolean sprint, boolean spread) {
         Navigator nav = brain.navigator();
+        if ((state == State.PURSUE || state == State.ENGAGE) && brain.flight.worth(target.getLocation()) && brain.flight.flyTo(target.getLocation(), target)) return;   // elytra soldier: flies there
         vel.zero();
         if (nav.isNavigating() && now >= hazardAt) {                          // lava, cliff or void ahead? don't walk into it - pick another line
             hazardAt = now + 5;
@@ -1014,6 +1034,7 @@ final class Combat {
         revenge = v;                                                            // keeps this target even if its team isn't marked hostile
         revengeUntil = n + 20 * 90;
         alertTarget(v);
+        brain.flight.callDown(v, true);                                         // already in the air: goes for them from there
         alertUntil = n + 20 * 90;
         chargeJump = rng.nextDouble() < 0.7 + prof.aggression * 0.2;
         chargeUntil = n + 20 * 30;                                              // a charge order counts as hard aggro

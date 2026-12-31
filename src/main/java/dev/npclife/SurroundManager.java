@@ -6,6 +6,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -31,7 +32,9 @@ final class SurroundManager {
     private static final class Slot { double ang, r; }
 
     private static final class Ring {
-        final Entity leader;
+        Entity leader;
+        final net.citizensnpcs.api.npc.NPC leaderNpc;   // the leader is an NPC: it gets a new body whenever its skin or name changes
+        long lostAt = -1;
         final List<LifeTrait> members;
         final Map<Integer, Slot> slots = new HashMap<>();
         final Map<Integer, Long> retargetAt = new HashMap<>();
@@ -44,6 +47,7 @@ final class SurroundManager {
         double floorR = 4.5;
         long driftAt, nextEatAt;
         Ring(Entity leader, List<LifeTrait> members, UUID starter, boolean follow, double size) {
+            this.leaderNpc = net.citizensnpcs.api.CitizensAPI.getNPCRegistry().getNPC(leader);
             this.leader = leader; this.members = members; this.starter = starter; this.follow = follow; this.size = size;
             this.anchor = follow ? null : leader.getLocation().clone();
         }
@@ -127,6 +131,7 @@ final class SurroundManager {
         Brain b = t.brain();
         b.combat().suppressed = false;
         b.eatManaged = false;
+        b.flight.newOrder();                                                     // flying along: comes down
         if (t.getNPC().isSpawned() && b.navigator().isNavigating()) b.navigator().cancelNavigation();
         b.setManualSprint(false);
         b.stopLook();
@@ -141,7 +146,8 @@ final class SurroundManager {
     private double mess(Ring r) { return Math.max(0, Math.min(1, cfg(r, "messiness", 0.2))); }
 
     private void assign(Ring r) {
-        int n = r.members.size();
+        List<LifeTrait> in = present(r);
+        int n = in.size();
         r.lastCount = n;
         r.slots.clear();
         List<Slot> slots = new ArrayList<>();
@@ -177,12 +183,24 @@ final class SurroundManager {
         // give each soldier the slot whose angle is closest to where it already stands (nobody crosses through the middle)
         r.floorR = floorR;
         Location c = r.center();
-        List<LifeTrait> byAngle = new ArrayList<>(r.members);
-        byAngle.sort(Comparator.comparingDouble(t -> angleOf(c, t.getNPC().getEntity().getLocation())));
+        List<LifeTrait> byAngle = new ArrayList<>(in);
+        byAngle.sort(Comparator.comparingDouble(t -> angleOf(c, where(t, c))));
         slots.sort(Comparator.comparingDouble(sl -> norm(sl.ang)));
         int shift = bestShift(c, byAngle, slots);
         for (int i = 0; i < byAngle.size(); i++) r.slots.put(byAngle.get(i).getNPC().getId(), slots.get((i + shift) % slots.size()));
         r.driftAt = plugin.brains().now() + 200 + rng.nextInt(200);
+    }
+
+    /** The members that are in the world (or back in a moment). The others were left behind where nothing is loaded; they fall in again when they're back. */
+    private static List<LifeTrait> present(Ring r) {
+        List<LifeTrait> in = new ArrayList<>();
+        for (LifeTrait t : r.members) if (t.getNPC().isSpawned() || t.awayBriefly()) in.add(t);
+        return in;
+    }
+
+    private static Location where(LifeTrait t, Location orElse) {
+        Location l = t.getNPC().isSpawned() ? t.getNPC().getEntity().getLocation() : t.getNPC().getStoredLocation();
+        return l == null ? orElse : l;
     }
 
     private static double norm(double a) { a %= Math.PI * 2; return a < 0 ? a + Math.PI * 2 : a; }
@@ -195,7 +213,7 @@ final class SurroundManager {
         for (int s = 0; s < n; s++) {
             double cost = 0;
             for (int i = 0; i < ts.size(); i++) {
-                double d = Math.abs(norm(slots.get((i + s) % n).ang) - angleOf(c, ts.get(i).getNPC().getEntity().getLocation()));
+                double d = Math.abs(norm(slots.get((i + s) % n).ang) - angleOf(c, where(ts.get(i), c)));
                 cost += Math.min(d, Math.PI * 2 - d);
             }
             if (cost < bestCost) { bestCost = cost; best = s; }
@@ -207,14 +225,22 @@ final class SurroundManager {
         long now = plugin.brains().now();
         for (Iterator<Ring> it = rings.iterator(); it.hasNext();) {
             Ring r = it.next();
+            if (r.leaderNpc != null && !r.leader.isValid()) {
+                if (r.leaderNpc.isSpawned() && r.leaderNpc.getEntity().isValid()) { r.leader = r.leaderNpc.getEntity(); r.lostAt = -1; }
+                else if (r.lostAt < 0) { r.lostAt = now; continue; }
+                else if (now - r.lostAt < 60) continue;                          // back in a moment?
+            }
             if (!r.leader.isValid() || r.leader.isDead()) { end(r); it.remove(); notify(r, "The leader is gone - the soldiers stand down."); continue; }
-            if (r.follow && r.leader instanceof Player lp && !lp.isOnline()) { end(r); it.remove(); continue; }
+            if (r.follow && r.leaderNpc == null && r.leader instanceof Player lp && !lp.isOnline()) { end(r); it.remove(); continue; }
             for (Iterator<LifeTrait> mi = r.members.iterator(); mi.hasNext();) {
                 LifeTrait t = mi.next();
+                if (t.away()) continue;                                          // has its place back as soon as it's in the world again
                 if (!t.getNPC().isSpawned() || t.getNPC().getEntity().getWorld() != r.center().getWorld()) { free(t); mi.remove(); }
             }
             if (r.members.isEmpty()) { it.remove(); continue; }
-            if (r.members.size() != r.lastCount) assign(r);                    // someone fell: re-randomize for the soldiers left
+            List<LifeTrait> in = present(r);
+            if (in.size() != r.lastCount) assign(r);                             // someone fell (or came back): re-randomize for the soldiers there are
+            in.removeIf(t -> !t.getNPC().isSpawned());
             if (now >= r.driftAt) {                                              // the ring slowly shifts - nobody stands perfectly still in line
                 double m = mess(r);
                 for (Slot sl : r.slots.values()) {
@@ -223,19 +249,34 @@ final class SurroundManager {
                 }
                 r.driftAt = now + 160 + rng.nextInt(240);
             }
-            eatTurns(r, now);
-            for (LifeTrait t : r.members) drive(r, t, now);
+            eatTurns(r, in, now);
+            for (LifeTrait t : in) drive(r, t, now);
         }
         if (rings.isEmpty() && task != null) { task.cancel(); task = null; }
+    }
+
+    /** The leader is in the air: gliding, or flying (creative) well above the ground. */
+    private static boolean upThere(Entity leader) {
+        if (leader instanceof LivingEntity le && le.isGliding()) return true;
+        if (!(leader instanceof Player p) || !p.isFlying()) return false;
+        Location l = p.getLocation();
+        return l.getWorld().rayTraceBlocks(l, new org.bukkit.util.Vector(0, -1, 0), 8, org.bukkit.FluidCollisionMode.ALWAYS, true) == null;
     }
 
     private void drive(Ring r, LifeTrait t, long now) {
         Slot sl = r.slots.get(t.getNPC().getId());
         if (sl == null) return;
         Brain b = t.brain();
-        if (b.escaping()) return;                                                // climbing out of a hole first
         Entity e = t.getNPC().getEntity();
         Location c = r.center(), here = e.getLocation();
+        if (t.flyer()) {
+            Location to = new Location(c.getWorld(), c.getX() + Math.cos(sl.ang) * sl.r, c.getY(), c.getZ() + Math.sin(sl.ang) * sl.r);
+            if (b.flight.active() || !b.escaping()) {
+                if (r.follow && upThere(r.leader)) { if (b.flight.flyWith(c, sl.ang, sl.r)) return; }       // the leader flies: so do they
+                else if ((b.flight.active() || b.flight.worth(to)) && b.flight.flyTo(to, null)) return;
+            }
+        }
+        if (b.escaping()) return;                                                // climbing out of a hole first
         World w = c.getWorld();
         double tx = c.getX() + Math.cos(sl.ang) * sl.r, tz = c.getZ() + Math.sin(sl.ang) * sl.r;
         double d = Math.hypot(here.getX() - tx, here.getZ() - tz);
@@ -257,22 +298,24 @@ final class SurroundManager {
         r.retargetAt.put(t.getNPC().getId(), now + 10 + rng.nextInt(10));
         Location goal = Ground.standable(w, tx, tz, c.getBlockY());
         if (goal == null) goal = Ground.standable(w, tx + (rng.nextDouble() - 0.5) * 3, tz + (rng.nextDouble() - 0.5) * 3, c.getBlockY());
+        if (goal == null && r.follow && !w.hasCeiling() && w.isChunkLoaded((int) Math.floor(tx) >> 4, (int) Math.floor(tz) >> 4))   // the leader is up in the air: keeps up on the ground below
+            goal = Ground.standable(w, tx, tz, w.getHighestBlockYAt((int) Math.floor(tx), (int) Math.floor(tz)) + 1);
         if (goal == null) return;
         boolean far = d > 8;
         nav.getLocalParameters().speedModifier(far ? 1.3f : 1.0f);
         nav.getLocalParameters().distanceMargin(Math.min(0.8, tol * 0.6));
         nav.getLocalParameters().range((float) Math.max(30.0, d * 1.5));
-        nav.setTarget(goal);
+        nav.setTarget(b.way(goal));
         b.setManualSprint(far);
         b.setTravelJump(far && r.jumpy.getOrDefault(t.getNPC().getId(), true));   // most sprint-jump there - no pearls wasted on getting into position
     }
 
     /** Nobody eats at the same time as anyone else in the ring: one hungry soldier now and then, in a random order. */
-    private void eatTurns(Ring r, long now) {
+    private void eatTurns(Ring r, List<LifeTrait> in, long now) {
         if (now < r.nextEatAt) return;
-        for (LifeTrait t : r.members) if (t.brain().eatingNow()) { r.nextEatAt = now + 20; return; }
+        for (LifeTrait t : in) if (t.brain().eatingNow()) { r.nextEatAt = now + 20; return; }
         List<LifeTrait> hungry = new ArrayList<>();
-        for (LifeTrait t : r.members) if (t.brain().hungry() && !t.brain().escaping()) hungry.add(t);
+        for (LifeTrait t : in) if (t.brain().hungry() && !t.brain().escaping()) hungry.add(t);
         if (hungry.isEmpty()) { r.nextEatAt = now + 40; return; }
         hungry.get(rng.nextInt(hungry.size())).brain().eatNow();
         double min = cfg(r, "eat-gap-min-seconds", 6), max = Math.max(min, cfg(r, "eat-gap-max-seconds", 20));

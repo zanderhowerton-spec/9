@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.28.jar
+    mvn package            # -> target/NPCLife-0.9.29.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.28.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.29.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,17 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.29
+- **Soldier types.** `/npcx army spawn 100 red type=elytra` (or a mix: `type=elytra:40,normal:60`), and `/npcx army type <type> [team=|army=|all]` for soldiers you already have. `army-default-type` in config.yml sets what you get without `type=`. Types are kept in saved armies and after restarts.
+- **Elytra soldiers** get an elytra and rockets by themselves (whatever their kit) and fly to anything more than 40 blocks away or on another level (a tower, a cliff): marches, charges, chasing enemies, retreats, surrounding, following. Chestplate on the ground, elytra only for flying: they swap when they take off and right after they land. They follow a leader who is flying: a loose swarm round and behind you, at your speed.
+- They don't fly in the Nether's caves (walls, lava and a roof everywhere) but walk there; on top of the Nether roof they fly. A soldier told to fly from under a roof walks outside first.
+- `/npcx army fly circle [radius=40] [height=30] [seconds=0] [attack=yes|no]`, `fly here`, `fly <x y z>`, `fly <player>`, `fly land`. Circling soldiers go down on enemies they see.
+- Settings: the `elytra:` section in config.yml.
+- Fixed: `/npcx army follow <npc id>` stopped right away; a follow / surround order ended when the leader's skin loaded.
+- Fixed: a soldier whose name or skin loaded at that moment, or whose land unloaded because you were too far away, dropped out of its march, follow or surround order for good. It carries on now. Only the dead leave.
+- Fixed: soldiers walking through the Nether slid down vines or sprint-jumped into lava, and stood on magma blocks. A marching soldier who paces about without getting closer now counts as stuck too.
+- Fixed: on rough land soldiers could be spawned inside a block, and march stragglers teleported into the air. Spawning over the void now says so instead of losing the army.
 
 ## New in 0.9.28
 - A web cut with a sword plays the game's own cobweb break sound and particles. Only swords cut webs (no axes or shears). A web washed away by water is silent, as in vanilla.

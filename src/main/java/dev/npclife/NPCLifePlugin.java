@@ -105,6 +105,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (brains != null) brains.setFlyersDown();                             // before anything is saved: nobody is saved in mid-air
         if (safety != null) safety.stop();                                      // last copy of everyone's data + Citizens save
         CombatLog.stopAll();
         if (surround != null) surround.stopAll();

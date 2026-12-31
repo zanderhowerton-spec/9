@@ -37,11 +37,16 @@ final class MarchManager {
         long retargetAt, holdUntil, jitterAt, checkAt;
         int stuck;
         Vector last;
+        double best;                                                                       // the closest it got to its place so far, and when
+        long bestAt, seenAt = -100;
     }
 
     private static final class March {
+        long legMax;                                                                       // elytra army: how long this leg may take
+        boolean fly;                                                                       // everyone in it has an elytra
         final World world;
         final List<LifeTrait> members;
+        List<LifeTrait> here = List.of();                                                  // the members that are in the world right now
         final List<Location> pts;
         final boolean loop, keepHome, sprint;
         final double speed;
@@ -224,16 +229,32 @@ final class MarchManager {
         start(s, members, pts, loop, keepHome, sprint, speed, formation, spacing, sprintJump, style);
     }
 
+    /** These soldiers go there on foot. (Elytra soldiers take to the air on the way, once they're in the open and if it's still far.) */
+    void walk(CommandSender s, List<LifeTrait> ts, Location to) {
+        List<LifeTrait> go = new ArrayList<>(ts);
+        go.removeIf(t -> !t.getNPC().isSpawned() || t.getNPC().getEntity().getWorld() != to.getWorld());
+        if (!go.isEmpty()) start(s, go, List.of(to), false, false, false, 1.0, "scatter", 2, false, "scattered");   // everyone makes their own way
+    }
+    void walk(LifeTrait t, Location to) { walk(null, List.of(t), to); }
+
     private void start(CommandSender s, List<LifeTrait> members, List<Location> pts, boolean loop, boolean keepHome, boolean sprint,
                        double speed, String formation, double spacing, boolean sprintJump, String style) {
         World w = members.get(0).getNPC().getEntity().getWorld();
-        if (pts.get(0).getWorld() != w) { LifeCommand.err(s, "The NPCs and the route are in different worlds."); return; }
+        if (pts.get(0).getWorld() != w) { if (s != null) LifeCommand.err(s, "The NPCs and the route are in different worlds."); return; }
         plugin.surround().release(members);                                         // one job per NPC: leave any ring / retreat
         plugin.retreat().release(members);
+        List<LifeTrait> fly = new ArrayList<>(members), walk = new ArrayList<>(members);
+        fly.removeIf(t -> !t.flyer()); walk.removeIf(LifeTrait::flyer);
+        if (!fly.isEmpty() && !walk.isEmpty()) {                                       // a mixed army: the ones on foot and the ones in the air each go at their own pace
+            start(s, walk, pts, loop, keepHome, sprint, speed, formation, spacing, sprintJump, style);
+            start(s, fly, pts, loop, keepHome, sprint, speed, formation, spacing, sprintJump, style);
+            return;
+        }
         for (March m : marches) m.members.removeIf(t -> members.contains(t));          // one march per NPC
         marches.removeIf(m -> m.members.isEmpty());
         March m = new March(w, members, pts, loop, keepHome, sprint, speed, s instanceof Player p ? p.getUniqueId() : null);
         m.sprintJump = sprintJump;
+        m.fly = walk.isEmpty();
         m.style = style;
         boolean coord = style.equals("coordinated"), scat = style.equals("scattered");
         double cx = 0, cz = 0, cy = 0;
@@ -256,7 +277,7 @@ final class MarchManager {
         }
         marches.add(m);
         if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 5L, 5L);
-        LifeCommand.say(s, "<white>" + members.size() + "</white> NPC(s) marching (<white>" + style + "</white>) in <white>" + formation + "</white> formation over " + pts.size() + " waypoint(s)"
+        if (s != null) LifeCommand.say(s, "<white>" + members.size() + "</white> NPC(s) marching (<white>" + style + "</white>) in <white>" + formation + "</white> formation over " + pts.size() + " waypoint(s)"
                 + (loop ? " (looping)" : "") + ". <gray>/npcx army march stop</gray> to halt.");
     }
 
@@ -340,6 +361,7 @@ final class MarchManager {
             for (LifeTrait t : ts) {
                 if (!m.members.remove(t)) continue;
                 Brain b = t.brain();
+                b.flight.newOrder();
                 if (t.getNPC().isSpawned() && b.navigator().isNavigating()) b.navigator().cancelNavigation();
                 b.setManualSprint(false);
                 b.scriptEnd();
@@ -372,38 +394,59 @@ final class MarchManager {
     }
 
     private boolean advance(March m, long now) {
+        List<LifeTrait> here0 = new ArrayList<>();
         for (Iterator<LifeTrait> it = m.members.iterator(); it.hasNext();) {
             LifeTrait t = it.next();
-            if (!t.getNPC().isSpawned()) { t.brain().scriptEnd(); it.remove(); }          // fell in battle: leaves the column
+            if (t.getNPC().isSpawned()) here0.add(t);
+            else if (!t.away()) { t.brain().scriptEnd(); it.remove(); }                    // fell in battle: leaves the column
         }
+        m.here = here0;
         if (m.members.isEmpty()) return false;
+        if (here0.isEmpty()) { m.arrivedAt = now; return true; }                           // nobody near them, the land isn't loaded: they march on when you're back
         if (m.arriving) {                                                                  // last point reached: keep going until EVERY soldier is there
-            for (LifeTrait t : m.members) drive(m, t, now);
-            boolean all = true;
-            for (LifeTrait t : m.members) {
+            for (LifeTrait t : m.here) drive(m, t, now);
+            boolean all = m.here.size() == m.members.size();
+            for (LifeTrait t : m.here) {
                 if (t.brain().combat().engaged()) continue;
                 Vector sp = slotVec(m, m.slots.get(t.getNPC().getId()));
                 Location here = t.getNPC().getEntity().getLocation();
                 double ok = m.style.equals("scattered") ? 4.0 : m.style.equals("coordinated") ? 1.6 : 2.0;
                 if (Math.hypot(here.getX() - sp.getX(), here.getZ() - sp.getZ()) > ok) { all = false; break; }
             }
-            return !all && now - m.arrivedAt <= 20 * 120;                                   // (gives up after 2 minutes; stuck ones get teleported before that)
+            return !all && now - m.arrivedAt <= Math.max(20 * 120, m.fly ? m.legMax : 0);                                   // (gives up after 2 minutes; stuck ones get teleported before that)
         }
         Location wp = m.pts.get(m.idx);
         Vector toWp = new Vector(wp.getX() - m.center.getX(), 0, wp.getZ() - m.center.getZ());
         double dist = toWp.length();
+        if (m.fly && !m.paused && now >= m.waitUntil) {                                     // elytra army
+            if (dist < 2.5 && hasNext(m) && overhead(m, wp)) {                              // over a waypoint, more to come: on to the next one without landing
+                m.idx = (m.idx + 1) % m.pts.size();
+                wp = m.pts.get(m.idx);
+                toWp = new Vector(wp.getX() - m.center.getX(), 0, wp.getZ() - m.center.getZ());
+                dist = toWp.length();
+            }
+            if (dist >= 2.5 && (dist >= ElytraFlight.cfg("min-distance", 40) || overhead(m, null))) {   // everyone flies to their own spot at that waypoint
+                m.heading = Math.atan2(toWp.getZ(), toWp.getX());
+                m.center = wp.toVector();
+                m.arrivedAt = now;
+                m.legMax = 20 * 60 + (long) (dist * 2);
+                toWp = new Vector(0, 0, 0);
+                dist = 0;
+            }
+        }
         double lag = 0;
-        for (LifeTrait t : m.members) {
+        for (LifeTrait t : m.here) {
             Slot s = m.slots.get(t.getNPC().getId());
             Vector sp = slotVec(m, s);
             Location here = t.getNPC().getEntity().getLocation();
             lag += Math.hypot(here.getX() - sp.getX(), here.getZ() - sp.getZ());
         }
-        lag /= m.members.size();
+        lag /= m.here.size();
         if (!m.paused && now >= m.waitUntil) {
             if (dist < 2.5) {
                 double waitLag = m.style.equals("coordinated") ? 3.5 : m.style.equals("scattered") ? 12 : 6;
                 long waitMax = m.style.equals("coordinated") ? 20 * 30 : m.style.equals("scattered") ? 20 * 6 : 20 * 20;
+                if (m.fly) waitMax = m.legMax;
                 if (lag < waitLag || now - m.arrivedAt > waitMax) {                       // waits for stragglers
                     m.idx++;
                     m.arrivedAt = now;
@@ -433,15 +476,37 @@ final class MarchManager {
             while (d < -Math.PI) d += 2 * Math.PI;
             m.heading += d * 0.2;                                                          // gentle turns, not instant ones
         }
-        for (LifeTrait t : m.members) drive(m, t, now);
+        for (LifeTrait t : m.here) drive(m, t, now);
         return true;
+    }
+
+    private static boolean hasNext(March m) { return !m.arriving && m.pts.size() > 1 && (m.loop || m.idx < m.pts.size() - 1); }
+
+    /** Is (most of) an elytra army in the air - and, with a waypoint, over it? */
+    private static boolean overhead(March m, Location wp) {
+        int up = 0, there = 0;
+        for (LifeTrait t : m.here) {
+            if (!t.brain().flight.gliding()) continue;
+            up++;
+            Location l = t.getNPC().getEntity().getLocation();
+            if (wp == null || Math.hypot(l.getX() - wp.getX(), l.getZ() - wp.getZ()) < 35) there++;
+        }
+        return up > 0 && there * 5 >= up * 3;                                               // 60% of the ones in the air
     }
 
     private void drive(March m, LifeTrait t, long now) {
         Slot s = m.slots.get(t.getNPC().getId());
         Entity e = t.getNPC().getEntity();
         Brain b = t.brain();
-        if (b.combat().engaged() || b.escaping()) return;                                   // fighting / climbing out of a hole comes first
+        if (b.combat().engaged()) return;                                                   // fighting comes first
+        if (m.fly && b.flight.active()) {                                                   // in the air: just tell it where to go
+            if (m.paused) { if (!b.flight.landing()) b.flight.land(); return; }
+            Vector v = slotVec(m, s);
+            Location to = new Location(m.world, v.getX(), v.getY(), v.getZ());
+            if (hasNext(m)) b.flight.flyOver(to); else b.flight.flyTo(to, null);
+            return;
+        }
+        if (b.escaping()) return;                                                           // climbing out of a hole comes first
         if (now >= s.jitterAt) {                                                           // nobody keeps a perfect formation
             s.jitterAt = now + (m.style.equals("coordinated") ? 200 + rng.nextInt(100) : m.style.equals("scattered") ? 60 + rng.nextInt(80) : 100 + rng.nextInt(100));
             s.jx = (rng.nextDouble() - 0.5) * s.loose;
@@ -453,6 +518,11 @@ final class MarchManager {
         Navigator nav = b.navigator();
         if (m.paused) { if (nav.isNavigating()) nav.cancelNavigation(); return; }
         if (now < s.holdUntil) return;
+        if (m.fly) {
+            Location to = new Location(m.world, sp.getX(), sp.getY(), sp.getZ());
+            if (b.flight.waitsFor(to)) { if (nav.isNavigating()) nav.cancelNavigation(); b.setManualSprint(false); b.setTravelJump(false); s.stuck = 0; s.last = null; m.arrivedAt = now; return; }   // the world isn't loaded further on: waits for you
+            if (b.flight.worth(to) && (hasNext(m) ? b.flight.flyOver(to) : b.flight.flyTo(to, null))) { s.stuck = 0; s.last = null; return; }
+        }
         boolean sprint = m.sprint || d > 9;
         b.setTravelJump((m.sprintJump && d > 1.5) || (sprint && d > 6 && s.jumpy));   // speed=sprintjump: everyone sprint-jumps the whole way
         if (d < (m.style.equals("scattered") ? 2.2 : m.style.equals("coordinated") ? 0.9 : 1.2)) {
@@ -467,16 +537,27 @@ final class MarchManager {
             }
             return;
         }
+        if (now - s.seenAt > 15 || d < s.best - 2) { s.best = d; s.bestAt = now; }          // (starts afresh after a fight or a flight)
+        s.seenAt = now;
+        if (d > 10 && now - s.bestAt > 20 * 15) {                                           // on the move, but gets no closer: a cliff, lava, a river ...
+            s.bestAt = now;
+            if (catchUp(m, t, sp)) return;
+        }
         if (now >= s.retargetAt || !nav.isNavigating()) {
             s.retargetAt = now + 8 + rng.nextInt(8);
             double hes = m.style.equals("coordinated") ? 0 : m.style.equals("scattered") ? 0.06 : 0.03;
             if (rng.nextDouble() < hes) { s.holdUntil = now + 10 + rng.nextInt(20); return; }   // a moment of hesitation
             Location goal = Ground.standable(m.world, sp.getX(), sp.getZ(), here.getBlockY());
+            if (d > 60) {                                                                   // a long way on foot: in stretches
+                double f = 40 / d;
+                Location leg = Ground.standable(m.world, here.getX() + (sp.getX() - here.getX()) * f, here.getZ() + (sp.getZ() - here.getZ()) * f, here.getBlockY());
+                if (leg != null) goal = leg;
+            }
             if (goal == null) goal = new Location(m.world, sp.getX(), here.getY(), sp.getZ());
             nav.getLocalParameters().speedModifier((float) (m.speed * s.pace * (sprint ? 1.3 : 1.0)));
             nav.getLocalParameters().distanceMargin(0.8);
             nav.getLocalParameters().range((float) Math.max(30.0, d * 1.5));
-            nav.setTarget(goal);
+            nav.setTarget(b.way(goal));
             b.setManualSprint(sprint);
             if (now >= s.checkAt) {                                                         // stuck handling
                 s.checkAt = now + 40;
@@ -484,14 +565,20 @@ final class MarchManager {
                 if (s.last != null && s.last.distance(cur) < 0.3 && d > 3) {
                     s.stuck++;
                     if (s.stuck >= 2) b.hop();
-                    if (s.stuck >= 6 && d > 6 && plugin.getConfig().getBoolean("march-teleport-stragglers", true)) {
-                        t.getNPC().teleport(goal, PlayerTeleportEvent.TeleportCause.PLUGIN);
-                        s.stuck = 0;
-                    }
+                    if (s.stuck >= 6 && d > 6) { catchUp(m, t, sp); s.stuck = 0; }
                 } else s.stuck = 0;
                 s.last = cur;
             }
         }
+    }
+
+    /** Someone who can't get through is put back with the others (march-teleport-stragglers), never into the air or into a block. */
+    private boolean catchUp(March m, LifeTrait t, Vector sp) {
+        if (!plugin.getConfig().getBoolean("march-teleport-stragglers", true)) return false;
+        Location safe = Ground.nearest(m.world, sp.getX(), sp.getZ(), (int) Math.floor(m.center.getY()));
+        if (safe == null) return false;
+        t.getNPC().teleport(safe, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        return true;
     }
 
     private void finish(March m, boolean arrived) {
@@ -501,13 +588,15 @@ final class MarchManager {
                 Navigator nav = b.navigator();
                 if (nav.isNavigating()) nav.cancelNavigation();
                 b.setManualSprint(false);
-                if (!m.keepHome) t.setCenter(t.getNPC().getEntity().getLocation());      // the army settles here: this is home now
+                if (b.flight.active()) { if (!arrived) b.flight.land(); if (!m.keepHome) b.flight.settleWhenDown(); }   // stopped in mid-air: comes down, and that's home
+                else if (!m.keepHome) t.setCenter(t.getNPC().getEntity().getLocation());      // the army settles here: this is home now
             }
             b.scriptEnd();
         }
-        if (arrived && m.starter != null) {
+        if (arrived && m.starter != null && !m.members.isEmpty()) {
             Player p = Bukkit.getPlayer(m.starter);
-            if (p != null) LifeCommand.say(p, "The army has arrived (" + m.members.size() + " NPCs).");
+            int left = m.members.size() - m.here.size();
+            if (p != null) LifeCommand.say(p, "The army has arrived (" + m.here.size() + " NPCs" + (left > 0 ? "; " + left + " stayed behind where the world isn't loaded" : "") + ").");
         }
     }
 }

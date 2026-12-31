@@ -27,9 +27,25 @@ final class Ground {
             int y = y0 + dy;
             if (y < w.getMinHeight() + 1 || y > w.getMaxHeight() - 3) continue;
             Block floor = w.getBlockAt(bx, y - 1, bz), feet = w.getBlockAt(bx, y, bz), head = w.getBlockAt(bx, y + 1, bz);
-            if (!floor.getType().isSolid() || !feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
+            if (!floor.getType().isSolid() || floor.getType() == Material.MAGMA_BLOCK || !feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
             if (nearPortal(w, bx, y, bz, 2)) return null;                       // never send anyone next to a portal
             return new Location(w, bx + 0.5, y, bz + 0.5);
+        }
+        return null;
+    }
+
+    /** A real spot to stand on as close to there as possible (up to 12 blocks away): at that height, else on the surface. Null if there's none. */
+    static Location nearest(World w, double x, double z, int y0) {
+        for (int ring = 0; ring <= 12; ring += 2) {
+            int n = ring == 0 ? 1 : 8 + ring;
+            for (int i = 0; i < n; i++) {
+                double a = Math.PI * 2 * i / n, px = x + Math.cos(a) * ring, pz = z + Math.sin(a) * ring;
+                Location l = standable(w, px, pz, y0);
+                int bx = (int) Math.floor(px), bz = (int) Math.floor(pz);
+                if (l == null && !w.hasCeiling() && w.isChunkLoaded(bx >> 4, bz >> 4))
+                    l = standable(w, px, pz, w.getHighestBlockYAt(bx, bz, org.bukkit.HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1);
+                if (l != null) return l;
+            }
         }
         return null;
     }

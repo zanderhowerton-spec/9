@@ -89,6 +89,10 @@ final class Brain {
     private final SprintJumper jumper = new SprintJumper();
     final HoleEscape escape = new HoleEscape(this);
     final WaterEscape water = new WaterEscape(this);
+    final ElytraFlight flight = new ElytraFlight(this);
+    boolean isFlyer() { return t.flyer(); }
+    LifeTrait trait() { return t; }
+    Entity body() { return ent(); }
     boolean eatManaged;
     private long launchedUntil;
     private int floatStops;
@@ -162,7 +166,7 @@ final class Brain {
     }
     void combatEnd() { nextThink = now + 20; }
     void feed(double v) { if (satiety < 0) satiety = 12; satiety = Math.min(20, satiety + v); }
-    void scriptBegin() { scripted = true; combatBegin(); }
+    void scriptBegin() { scripted = true; flight.newOrder(); combatBegin(); }
     void scriptEnd() { scripted = false; travelJump = false; nextThink = now + 20; }
     /** While travelling to a destination: sprint-jump (checked before every jump). */
     void setTravelJump(boolean on) { travelJump = on; }
@@ -215,7 +219,11 @@ final class Brain {
         now = tickNow;
         Entity e = ent();
         if (e == null) return;
+        if (flight.active() && e instanceof Player fp && flight.tick(fp, now)) return;   // in the air: nothing else steers it (also when nobody is close)
+        flight.retry(now);
+        lavaGuard(e);
         if (!near) return;
+        if (e instanceof Player fp) flight.idle(fp, now);
         t.ensureCenter();
         if (now >= nextPosSample) {                          // "is it really moving?" - stops hopping against walls
             nextPosSample = now + 10;
@@ -263,7 +271,11 @@ final class Brain {
         }
     }
 
-    void shutdown() {
+    void shutdown() { if (!flight.frozen()) flight.abort(); standDown(); }
+
+    /** Stops what it's doing; if it's flying it comes down first. */
+    void standDown() {
+        flight.land();
         for (Active a : new LinkedHashSet<>(slots.values())) finish(a, true);
         slots.clear();
         lookOn = false; autoSneak = false;
@@ -414,6 +426,8 @@ final class Brain {
             }
             case IDLE -> { open(ty, dur(cfg)); return true; }
             case WALK -> {
+                if (t.flyer() && t.center() != null && rng.nextDouble() < ElytraFlight.cfg("wander-flight-chance", 0.1)
+                        && flight.circle(t.center(), Math.max(20, limit()), 12, 15 + rng.nextInt(20), true)) { cooldown.put(ty, now + 100); return false; }   // now and then a lap round the place
                 Location dest = pickWander(e);
                 if (dest == null) { cooldown.put(ty, now + 100); return false; }
                 long to = ticks(Math.max(forcedSec > 0 ? forcedSec : rand(cfg.durMin, cfg.durMax),
@@ -1063,7 +1077,8 @@ final class Brain {
 
     boolean hungry() { return satiety >= 0 && satiety <= NPCLifePlugin.get().getConfig().getDouble("eat-below", 6); }
     boolean eatingNow() { return eating; }
-    boolean escaping() { return escape.active() || water.active(); }
+    /** Busy with something no march / ring / fight should interfere with: in a hole, in the water, or flying. */
+    boolean escaping() { return escape.active() || water.active() || flight.active(); }
 
     // ---------------------------------------------------------------- stuck-in-the-air watchdog
     /**
@@ -1174,6 +1189,93 @@ final class Brain {
         Vector cur = e.getVelocity();
         e.setVelocity(new Vector(back.getX(), Math.min(cur.getY(), 0.0), back.getZ()));
         if (now >= portalLogAt) { portalLogAt = now + 40; combat.log("PORTAL ahead - stopped and stepped back"); }
+    }
+
+    private long lavaCheckAt, detourUntil;
+    private int detours;
+    private Location detour;
+
+    /**
+     * Walking somewhere (a march, a ring, a retreat, a stroll): never into lava, and never over an edge that has lava below it - Minecraft's
+     * own pathfinder happily slides down the vines on a Nether cliff. It stops, and goes another way round for a moment (see way()).
+     */
+    private void lavaGuard(Entity e) {
+        if (now < lavaCheckAt || !nav().isNavigating() || combat.engaged()) return;
+        lavaCheckAt = now + 2;
+        Location l = e.getLocation();
+        if (l.getBlock().getType() == Material.LAVA) return;                          // too late: just gets out
+        Vector dir = heading(e);
+        if (!lava(l, dir, 0.7, false) && !lava(l, dir, 1.4, true)) return;
+        Location goal = nav().getTargetAsLocation();
+        if (goal != null) markBad(goal);
+        nav().cancelNavigation();
+        Active m = slots.get(Channel.MOVE);
+        if (m != null) finish(m, true);
+        e.setVelocity(footing(e).setY(Math.min(e.getVelocity().getY(), 0)));
+        if (now - detourUntil > 100) detours = 0;
+        double turn = (detours % 2 == 0 ? 1 : -1) * (50 + 30 * (detours / 2 % 5));
+        detours++;
+        detour = null;
+        for (int i = 0; i < 5 && detour == null; i++) {
+            Vector v = dir.clone().rotateAroundY(Math.toRadians(turn + (rng.nextDouble() - 0.5) * 40)).multiply(4 + rng.nextInt(5));
+            detour = Ground.safe(l.getWorld(), l.getX() + v.getX(), l.getZ() + v.getZ(), l.getBlockY(), true);
+        }
+        detourUntil = now + (detour == null ? 10 : 45);
+        combat.log("LAVA ahead - stopped, going round");
+    }
+
+    /** Where to walk to get to the goal: straight there, or for a moment round some lava. */
+    Location way(Location goal) {
+        if (detour == null || now >= detourUntil || detour.getWorld() != goal.getWorld()) return goal;
+        Entity e = ent();
+        if (e == null || Math.hypot(e.getLocation().getX() - detour.getX(), e.getLocation().getZ() - detour.getZ()) < 1.5) { detour = null; return goal; }
+        return detour;
+    }
+
+    /** A small step back onto the middle of the block it stands on (it may be right on the edge). */
+    private static Vector footing(Entity e) {
+        Location l = e.getLocation();
+        double bd = 9, x = 0, z = 0;
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            Block bl = l.getWorld().getBlockAt(l.getBlockX() + dx, l.getBlockY() - 1, l.getBlockZ() + dz);
+            double ox = bl.getX() + 0.5 - l.getX(), oz = bl.getZ() + 0.5 - l.getZ(), d = Math.hypot(ox, oz);
+            if (bl.getType().isSolid() && d < bd) { bd = d; x = ox; z = oz; }
+        }
+        return bd > 1.2 || bd < 0.15 ? new Vector() : new Vector(x, 0, z).multiply(Math.min(0.15, bd * 0.4) / bd);
+    }
+
+    private Vector heading(Entity e) {
+        Vector v = e.getVelocity().setY(0);
+        if (v.lengthSquared() > 0.0016) return v.normalize();
+        Location g = nav().isNavigating() ? nav().getTargetAsLocation() : null;       // about to set off
+        if (g != null && g.getWorld() == e.getWorld()) {
+            Vector to = g.toVector().subtract(e.getLocation().toVector()).setY(0);
+            if (to.lengthSquared() > 0.01) return to.normalize();
+        }
+        double yaw = Math.toRadians(e.getLocation().getYaw());
+        return new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
+    }
+
+    /** The first thing below that point is lava (dropOnly: at least a block down, not a pool level with the ground it may well be walking along). */
+    private static boolean lava(Location l, Vector dir, double ahead, boolean dropOnly) {
+        World w = l.getWorld();
+        int x = (int) Math.floor(l.getX() + dir.getX() * ahead), z = (int) Math.floor(l.getZ() + dir.getZ() * ahead), y = l.getBlockY();
+        if (!w.isChunkLoaded(x >> 4, z >> 4)) return false;
+        for (int i = 0; i <= 14; i++) {
+            Block b = w.getBlockAt(x, y - i, z);
+            if (b.getType() == Material.LAVA) return !dropOnly || i >= 2;
+            if (!b.isPassable() || b.isLiquid()) return false;
+        }
+        return false;
+    }
+
+    /** Would a sprint-jump land in lava? */
+    boolean lavaJump() {
+        Entity e = ent();
+        if (e == null) return false;
+        Location l = e.getLocation();
+        Vector dir = heading(e);
+        return lava(l, dir, 1.5, false) || lava(l, dir, 2.7, false) || lava(l, dir, 3.9, false);
     }
 
     /** Distance from the feet down to the first block it could stand on (max = limit). */
