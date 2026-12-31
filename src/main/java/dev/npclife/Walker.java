@@ -230,6 +230,9 @@ final class Walker implements Navigator {
         Location at = p.getLocation();
         World w = at.getWorld();
         double want = yawOf(target.getX() - at.getX(), target.getZ() - at.getZ()), low = Double.MAX_VALUE, pick = 0;
+        boolean up = high(p);
+        int most = up ? 9 : 6;
+        if (!up && (w.hasCeiling() || Ground.underground(at))) return false;            // in a cave it only gets them deeper in
         for (int i = 0; i < 16; i++) {
             double turn = (i + 1) / 2 * 22.5 * ((i & 1) == 0 ? 1 : -1), r = Math.toRadians(want + turn), fx = -Math.sin(r), fz = Math.cos(r), dry = clear(at, fx, fz, 8);
             if (dry >= 8) continue;
@@ -237,7 +240,7 @@ final class Walker implements Navigator {
             int x = (int) Math.floor(at.getX() + fx * (dry + 1)), z = (int) Math.floor(at.getZ() + fz * (dry + 1)), y = (int) Math.floor(from + 0.01);
             if (!w.isChunkLoaded(x >> 4, z >> 4) || !w.getBlockAt(x, y, z).isPassable() || !w.getBlockAt(x, y + 1, z).isPassable()) continue;
             int deep = 0;
-            for (int k = 1; k <= 11 && deep == 0; k++) {
+            for (int k = 1; k <= most && deep == 0; k++) {
                 Block f = w.getBlockAt(x, y - k, z);
                 if (bad(f.getType()) || f.getType() == Material.LAVA || f.getType() == Material.MAGMA_BLOCK) break;
                 if (f.getType() == Material.WATER || !f.isPassable()) deep = k;
