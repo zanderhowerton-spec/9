@@ -71,6 +71,7 @@ final class DataSafety {
             if (in == null) return;
             YamlConfiguration def = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
             YamlConfiguration cur = YamlConfiguration.loadConfiguration(new File(dir(), "config.yml"));
+            boolean one = cur.isSet("combat.chamber") && !cur.isSet("combat.torture-chamber");   // up to 0.9.30 one setting stood for both chambers
             int added = 0;
             for (String k : def.getKeys(true)) {
                 if (def.isConfigurationSection(k) || cur.isSet(k)) continue;
@@ -79,6 +80,7 @@ final class DataSafety {
                 cur.setInlineComments(k, def.getInlineComments(k));
                 added++;
             }
+            if (one) for (String k : new String[]{"", "-chance"}) if (cur.isSet("combat.chamber" + k)) cur.set("combat.torture-chamber" + k, cur.get("combat.chamber" + k));
             if (added > 0) {
                 cur.save(new File(dir(), "config.yml"));
                 plugin.reloadConfig();

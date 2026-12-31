@@ -38,6 +38,7 @@ final class MarchManager {
         Vector last;
         Vector mark;                                                                       // where it was when it last got on, and when
         long bestAt, seenAt = -100;
+        long downAt;                                                                       // since when it has been in a cave under the others
         long setOff;                                                                       // not everyone starts walking in the same moment
     }
 
@@ -681,6 +682,10 @@ final class MarchManager {
             s.bestAt = now;
             if (catchUp(m, t, sp)) return;
         }
+        if (d > 10 && !m.cave && under(here)) {                                            // got into a cave while the others are up on the land
+            if (s.downAt == 0) s.downAt = now;
+            else if (now - s.downAt > 20 * 8) { s.downAt = 0; if (catchUp(m, t, sp)) return; }
+        } else s.downAt = 0;
         boolean along = m.going && d < 14;                                                  // in its place (or nearly): keeps up with it all the time
         if (along || now >= s.retargetAt || !nav.isNavigating()) {
             s.retargetAt = now + 8 + rng.nextInt(8);
@@ -734,6 +739,13 @@ final class MarchManager {
                 s.last = cur;
             }
         }
+    }
+
+    /** Under the ground (a tree or a roof overhead doesn't count)? */
+    private static boolean under(Location l) {
+        if (l.getWorld().hasCeiling()) return false;
+        double land = Ground.land(l.getWorld(), l.getX(), l.getZ());
+        return !Double.isNaN(land) && l.getY() < land - 4;
     }
 
     /** Someone who can't get through is put back with the others (march-teleport-stragglers), never into the air or into a block. */

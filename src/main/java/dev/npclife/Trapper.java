@@ -91,24 +91,23 @@ final class Trapper {
 
     /** Are they up against a wall where the next hit could end with a web in their head? */
     boolean atWall() {
-        if (!Combat.cfgB("headweb", true) || !(c.target instanceof LivingEntity v) || !c.prof.has(Combat.cfg("headweb-min-skill", 0.3)) || v.isInsideVehicle()) return false;
+        if (!(c.target instanceof LivingEntity v) || !knows("headweb", "headweb-min-skill", 0.3) || v.isInsideVehicle()) return false;
         double floor = floor(v);
         return !Double.isNaN(floor) && column(v, v.getBoundingBox(), (int) Math.floor(floor + Math.min(1.62, v.getHeight() - 0.2))) != null;
     }
 
     private boolean headweb() {
         long now = c.now;
-        if (now < headCd || !Combat.cfgB("headweb", true) || !(c.target instanceof LivingEntity v) || !c.visible || v.getHealth() <= 3 || v.isInsideVehicle()
-                || c.brain.mount.riding() || u.healing() || u.throwing() || u.usingItem() || c.shieldUp || !c.prof.has(Combat.cfg("headweb-min-skill", 0.3))) return false;
+        if (now < headCd || !(c.target instanceof LivingEntity v) || !c.visible || v.getHealth() <= 3 || v.isInsideVehicle()
+                || c.brain.mount.riding() || u.healing() || u.throwing() || u.usingItem() || c.shieldUp || !knows("headweb", "headweb-min-skill", 0.3)) return false;
         if (Gear.findSlot(c.me.getInventory(), Material.COBWEB) < 0 || Los.webOn(v) != null || Los.webOn(c.me) != null || taken(webbing, v, now)) return false;
         pre = c.prof.has(0.8) && c.rng.nextDouble() < 0.3;
         double floor = floor(v);
         int react = Math.max(0, c.prof.reactionTicks / 4 - 1 + c.rng.nextInt(2));
         Block head = Double.isNaN(floor) ? null : headCell(v, path(v, floor, 14), floor, lag(v) + react + 4);
         if (head == null) return false;                                          // not against a wall
-        double p = Combat.cfg("headweb-chance", 0.6) * Combat.cfg("web-frequency", 1.0) * (0.35 + 0.65 * c.prof.skill)
-                * Math.max(0.7, Math.min(1.25, 0.6 + 0.45 * c.prof.webAff)) * (0.7 + 0.3 * c.prof.utility);
-        if (c.rng.nextDouble() >= p) return false;
+        double own = Combat.cfg("web-frequency", 1.0) * (0.35 + 0.65 * c.prof.skill) * Math.max(0.7, Math.min(1.25, 0.6 + 0.45 * c.prof.webAff)) * (0.7 + 0.3 * c.prof.utility);
+        if (!wants("headweb", own)) return false;
         begin(Job.HEADWEB, v, react, 15);
         cell = head;
         claim(webbing, v, until + 5, now);
@@ -127,9 +126,21 @@ final class Trapper {
     }
 
     private boolean wantsBox(LivingEntity v) {
-        if (!Combat.cfgB("chamber", true) || !c.prof.has(Combat.cfg("chamber-min-skill", 0.7)) || taken(building, v, c.now) || block() == null) return false;
+        if (!knows("chamber", "chamber-min-skill", 0.7) || taken(building, v, c.now) || block() == null) return false;
         boolean mates = NPCLifePlugin.get().brains().attackersOf(v, c) > 0;      // somebody keeps hitting them meanwhile
-        return c.rng.nextDouble() < Combat.cfg("chamber-chance", 0.6) * (mates ? 1.4 : 0.75) * (0.6 + 0.4 * c.prof.utility);
+        return wants("chamber", (mates ? 1.4 : 0.75) * (0.6 + 0.4 * c.prof.utility));
+    }
+
+    /** Is it good enough for that trap at all? (Told to do it every time - 100% - anyone does.) */
+    private boolean knows(String trap, String minSkill, double def) {
+        double chance = c.t.trap(trap);
+        return chance > 0 && (chance > 0.995 || c.prof.has(Combat.cfg(minSkill, def)));
+    }
+
+    /** Rolls the dice: as often as it's set to, a bit more or less depending on the NPC (own: about 1). 0% is never and 100% every time, for everyone. */
+    private boolean wants(String trap, double own) {
+        double chance = c.t.trap(trap);
+        return c.rng.nextDouble() < chance * (own + (1 - Math.min(1, own)) * Math.pow(chance, 4));
     }
 
     /** Web at their feet (see CombatUtil#tryWeb, which decides when and where). */
@@ -220,7 +231,7 @@ final class Trapper {
         put(Material.COBWEB, "cleanup-seconds", 60);
         c.log("HEADWEB down at " + at(cell) + (Double.isNaN(floor) ? "" : " (block " + (cell.getY() - (int) Math.floor(floor + 0.01) + 1) + " up)") + " against " + (on == null ? "?" : on.getType()) + " after " + (now - from) + " ticks"
                 + " rise=" + Combat.fmt(Double.isNaN(floor) ? 0 : who.getLocation().getY() - floor) + (pre ? " (hits them into it)" : ""));
-        headCd = now + 45 + c.rng.nextInt(90);
+        headCd = now + (long) ((45 + c.rng.nextInt(90)) * (1 - Math.max(0, c.t.trap("headweb") - 0.6) * 1.2));
         checkAt = now + 8;
         u.webbed();
         claim(webbing, who, now + 60, now);
@@ -470,10 +481,10 @@ final class Trapper {
         Block f = hole(v);
         if (f == null) { holeSince = -1; return false; }
         if (holeSince < 0) holeSince = now;
-        if (now < lidAt || now - holeSince < 15 || !Combat.cfgB("chamber", true) || !c.prof.has(Combat.cfg("chamber-min-skill", 0.7)) || c.shieldUp
+        if (now < lidAt || now - holeSince < 15 || !knows("torture-chamber", "chamber-min-skill", 0.7) || c.shieldUp
                 || taken(building, v, now) || block() == null) return false;
         lidAt = now + 30 + c.rng.nextInt(50);
-        if (c.rng.nextDouble() >= Combat.cfg("chamber-chance", 0.6) * (0.6 + 0.4 * c.prof.utility)) return false;
+        if (!wants("torture-chamber", 0.6 + 0.4 * c.prof.utility)) return false;
         List<Block> cells = overHead(f);
         if (cells.isEmpty() || Gear.count(c.me.getInventory(), Trapper::good) < cells.size()) return false;
         begin(Job.LID, v, 2 + c.rng.nextInt(4), 100);

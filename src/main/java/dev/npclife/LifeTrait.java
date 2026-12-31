@@ -13,7 +13,9 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Per-NPC persistent state: personality, wander centre/radius, return-home distance, group, sequence, hotbar. */
 @TraitName("npclife")
@@ -70,6 +72,17 @@ public class LifeTrait extends Trait {
     /** Never backs off, never gives up a chase. */
     boolean noDeaggro() { return noDeaggro != null ? noDeaggro : NPCLifePlugin.get().getConfig().getBoolean("combat.no-deaggro", false); }
     void setNoDeaggro(Boolean v) { this.noDeaggro = v; }
+    Boolean ownNoDeaggro() { return noDeaggro; }
+    private final Map<String, Double> traps = new HashMap<>();   // its own settings (0-1); none = the ones in config.yml
+    /** How likely it goes for this trap whenever it could, 0 to 1. trap: "headweb", "chamber" (the box round that web) or "torture-chamber" (the lid). */
+    double trap(String trap) {
+        Double own = traps.get(trap);
+        if (own != null) return own;
+        return Combat.cfgB(trap, true) ? Math.max(0, Math.min(1, Combat.cfg(trap + "-chance", 0.6))) : 0;
+    }
+    Double ownTrap(String trap) { return traps.get(trap); }
+    void setTrap(String trap, Double chance) { if (chance == null) traps.remove(trap); else traps.put(trap, Math.max(0, Math.min(1, chance))); }
+    static final List<String> TRAPS = List.of("headweb", "chamber", "torture-chamber");
     String combatMode() { return combatMode; }
     private String type = SoldierType.NORMAL;
     /** What kind of soldier it is: "normal" or "elytra". */
@@ -191,7 +204,7 @@ public class LifeTrait extends Trait {
     }
     @Override public void onSpawn() { awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); brain.mount.respawned(); applyKitLater(); }
     @Override public void onDespawn() { brain.flight.freeze(); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
-    @Override public void onRemove() { awayAt = -1; brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
+    @Override public void onRemove() { awayAt = -1; brain.mount.riderGone(DespawnReason.REMOVAL); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
 
     @Override
     public void save(DataKey key) { key.setString("state", exportState()); }
@@ -205,6 +218,7 @@ public class LifeTrait extends Trait {
         y.set("group", group);
         y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro); y.set("type", type);
         y.set("horse", mount == null ? null : mount.save());
+        for (Map.Entry<String, Double> e : traps.entrySet()) y.set("traps." + e.getKey(), e.getValue());
         y.set("personality", personalityName);
         if (hasCenter) { y.set("center.world", cWorld); y.set("center.x", cx); y.set("center.y", cy); y.set("center.z", cz); }
         y.set("seq.name", seqName); y.set("seq.loop", seqLoop); y.set("seq.combine", seqCombine);
@@ -235,6 +249,8 @@ public class LifeTrait extends Trait {
         type = SoldierType.parse(y.getString("type", SoldierType.NORMAL));
         if (type == null) type = SoldierType.NORMAL;
         mount = MountSpec.load(y.getString("horse", null));
+        traps.clear();
+        for (String k : TRAPS) if (y.isSet("traps." + k)) traps.put(k, y.getDouble("traps." + k));
         personalityName = y.getString("personality", "default");
         if (y.isConfigurationSection("center")) {
             hasCenter = true; cWorld = y.getString("center.world");

@@ -69,11 +69,13 @@ combat:
   web-exchange-chance: 0.18   # chance to web you in a close exchange (other situations - chasing, healing, escaping - are higher)
   web-drops-string: true      # a web an NPC breaks (sword or water) drops 1 string
   headweb: true               # you're being hit against a wall: a cobweb where your head is about to be ("third block up"). The NPC really looks at the block it clicks
-  headweb-chance: 0.6         # how often it tries when it could (its skill counts as well; web-frequency too)
-  headweb-min-skill: 0.3      # only NPCs with at least this skill (0-1)
-  chamber: true               # death chamber: blocks round someone who hangs in a head web, so he can only be hit. Torture chamber: a lid over someone in a hole
-  chamber-min-skill: 0.7      # (they need solid blocks in their kit - the hardest ones are used first, obsidian is best)
+  headweb-chance: 0.6         # how often they go for it when they could, 0 to 1 (1 = every time). Skill and web-frequency count as well. /npcx army headweb 0-100
+  headweb-min-skill: 0.3      # only NPCs with at least this skill (0-1), unless the chance is 1
+  chamber: true               # death chamber: blocks round someone who hangs in a head web, so he can only be hit. /npcx army deathchamber on|off|0-100
+  chamber-min-skill: 0.7      # for both chambers (they need solid blocks in their kit - the hardest ones are used first, obsidian is best)
   chamber-chance: 0.6
+  torture-chamber: true       # torture chamber: a lid over someone in a one-block hole. /npcx army torturechamber on|off|0-100
+  torture-chamber-chance: 0.6
   chamber-seconds: 45         # those blocks disappear after this long
   retotem-min: 0.6            # seconds after a totem pops before an NPC starts putting the next one in its offhand (random min-max)
   retotem-max: 1.4

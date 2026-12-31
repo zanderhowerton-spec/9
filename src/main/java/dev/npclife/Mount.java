@@ -55,7 +55,12 @@ final class Mount {
     private long steerAt = -10, hurtUntil, airUntil, sideUntil, avoidSince = -1, checkAt, pathAt, pathUntil, glanceAt, apartAt;
     private int side = 1, stuck, pathIdx;
     private double heading, apart, brake = 1;
-    private List<Location> path;
+    private List<Location> path;                // the exact way there, block by block (the game's own pathfinder)
+    private List<Location> route;               // a longer way round over the land, roughly (see Route)
+    private int routeIdx;
+    private long routeUntil;
+    private void forget() { path = null; route = null; }
+    private long noLandUntil;                   // the land around tells nothing (a cave, walled in)
     private long tightUntil, routeAt;           // among trees and rocks: every step is worked out exactly
     private Location checkPos, parkAt;
     private float parkYaw, glance, glanceNow;
@@ -115,7 +120,7 @@ final class Mount {
         if (d > 32 || now - calledAt > 20 * 7) {                                  // too far, or it can't get here: it's just there
             Location at = room(p.getLocation());
             calledAt = now;
-            if (at != null) { at.setYaw(p.getLocation().getYaw()); horse.teleport(at); speed = 0; path = null; }
+            if (at != null) { at.setYaw(p.getLocation().getYaw()); horse.teleport(at); speed = 0; forget(); }
             return;
         }
         drive(p.getLocation(), d > 6 ? gallop() * 0.8 : 0.2);
@@ -138,7 +143,7 @@ final class Mount {
         b.setManualSneak(false);
         p.setSprinting(false);
         inSaddle = horse.addPassenger(p);
-        yaw = heading = horse.getLocation().getYaw(); speed = 0; path = null; calledAt = -1; checkPos = null; stuck = 0; airUntil = 0;
+        yaw = heading = horse.getLocation().getYaw(); speed = 0; forget(); calledAt = -1; checkPos = null; stuck = 0; airUntil = 0;
         nav.stop();
         b.saddled();
     }
@@ -146,7 +151,7 @@ final class Mount {
     /** It isn't on its horse any more: a spear knocked it off, or it got off. */
     private void thrown(Player p) {
         nav.stop();
-        path = null;
+        forget();
         lance(false);
         p.setFallDistance(0f);
         if (footUntil < now + 20) footUntil = now + 20 + rng.nextInt(30);
@@ -161,7 +166,7 @@ final class Mount {
         if (e != null && horse.equals(e.getVehicle())) { horse.removePassenger(e); e.setFallDistance(0f); }
         inSaddle = false;
         nav.stop();
-        path = null;
+        forget();
         footUntil = now + 20 * 12;
         if (away) putAway(true);
         b.saddled();
@@ -178,7 +183,7 @@ final class Mount {
 
     private void gone() {
         AbstractHorse h = horse;
-        horse = null; inSaddle = false; path = null; speed = 0; airUntil = 0;
+        horse = null; inSaddle = false; forget(); speed = 0; airUntil = 0;
         nav.stop();
         if (h == null) return;
         mounts().forget(h);
@@ -215,10 +220,11 @@ final class Mount {
         died = why == DespawnReason.DEATH;
         if (horse == null) return;
         lance(false);
-        if (why == DespawnReason.PENDING_RESPAWN) { inSaddle = false; nav.stop(); path = null; return; }   // back in a moment with a new name or skin: gets straight back on
+        if (b.body() instanceof Player p && p.isInWorld() && p.isInsideVehicle()) p.leaveVehicle();   // while it's still there (else the server grumbles in the console about each of them)
+        if (why == DespawnReason.PENDING_RESPAWN) { inSaddle = false; nav.stop(); forget(); return; }   // back in a moment with a new name or skin: gets straight back on
         if (died && horse.isValid() && !horse.isDead()) {
             AbstractHorse h = horse;
-            horse = null; inSaddle = false; path = null; speed = 0;
+            horse = null; inSaddle = false; forget(); speed = 0;
             nav.stop();
             mounts().stray(h, b.trait().mountSpec());
             return;
@@ -239,7 +245,7 @@ final class Mount {
             if (at == null) at = to.clone();
             at.setYaw(to.getYaw());
             if (horse.getWorld() == to.getWorld() && horse.teleport(at, PlayerTeleportEvent.TeleportCause.PLUGIN, TeleportFlag.EntityState.RETAIN_PASSENGERS)) {
-                yaw = heading = at.getYaw(); speed = 0; path = null; checkPos = null; stuck = 0; airUntil = 0;
+                yaw = heading = at.getYaw(); speed = 0; forget(); checkPos = null; stuck = 0; airUntil = 0;
                 nav.stop();
                 return;
             }
@@ -312,19 +318,24 @@ final class Mount {
         if (airUntil > 0 && !air && now > airUntil - 34) airUntil = 0;             // landed
         if (to == null || to.getWorld() != at.getWorld() || v < 0.01) {
             checkPos = null; stuck = 0; avoidSince = -1;
+            java.util.Arrays.fill(trail, null);
+            if (to == null) route = null;
             if (speed <= 0.02) { speed = 0; if (wet) move(0); return; }
             speed = Math.max(0, speed - 0.045);
             move(speed);
             return;
         }
         double d = flat(at, to);
-        Location aim = along(at, to, d);
+        toBottom = to.getY() < at.getY() - 2.5 && d < 20;
+        if (!air && !wet && !toBottom && tipping(at)) return;
+        Location goal = stage(at, to, d), aim = along(at, goal, goal == to ? d : flat(at, goal));
         double want = now < breakUntil ? breakOut : d < 0.05 ? yaw : yawOf(aim.getX() - at.getX(), aim.getZ() - at.getZ());
         if ((now & 1) == (b.npc().getId() & 1) && !air) {                        // looks ahead every other tick
             double need = Math.min(Math.max(1.5, flat(at, aim)), Math.max(4, speed * 13 + 2.5));
             Ahead a = look(at, want, need);
+            if (a.water && !wet && route == null && d > 8 && wayRound(at, to, d)) return;   // water ahead: is there a way round it, or is it shorter to swim?
             if (a.free >= need - 0.5) { heading = want; if (now > sideUntil) avoidSince = -1; }
-            else if (a.jump > 0 && Math.abs(HeadUtil.wrap((float) (want - yaw))) < 18 && !wet) {
+            else if (a.jump > 0 && Math.abs(HeadUtil.wrap((float) (want - yaw))) < 18 && !wet && !(leaps >= 2 && now < leapAt + 100 && flat(at, leapFrom) < 3)) {   // (jumped at that twice already, for nothing)
                 heading = want;
                 v = Math.max(v, 0.3);
                 if (a.free <= Math.max(speed, 0.2) * 4 + 0.9) { leap(a); return; }
@@ -332,7 +343,9 @@ final class Mount {
                 double way = around(at, want, Math.min(need, 7));
                 sideUntil = now + 30;
                 if (avoidSince < 0) avoidSince = now;
-                if (path == null && now >= pathAt && (now - avoidSince > 25 || Double.isNaN(way))) findPath(to);
+                boolean land = route == null && d > 8 && now > noLandUntil;           // the lie of the land first (the exact way to something far off often ends at the next cliff)
+                if (land && (now - avoidSince > 14 || Double.isNaN(way) || Math.abs(HeadUtil.wrap((float) (way - want))) > 60) && wayRound(at, to, d)) return;   // a pond, a gorge, a wall: no small matter
+                if (path == null && now >= pathAt && (now - avoidSince > (land ? 60 : route == null ? 25 : 6) || !land && Double.isNaN(way))) findPath(goal);
                 if (Double.isNaN(way)) { heading = want; v = Math.min(v, a.free < 1.5 ? 0.06 : 0.14); }   // nowhere to go: feels its way
                 else heading = way;
                 v = Math.min(v, Math.max(0.16, a.free * 0.09));                       // not into it at full tilt
@@ -349,9 +362,42 @@ final class Mount {
         if (ab > 100) v = Math.min(v, 0.12); else if (ab > 50) v = Math.min(v, 0.24);   // slows down to turn
         if (d > 4) v *= brake;
         if (wet) v = Math.min(v, 0.16);
+        double meant = v;
+        if (!air && !wet && !toBottom && speed + v > 0 && edge(at)) { speed = 0; v = 0; }   // not over the edge, however slowly: turns round first
         speed += v > speed ? Math.min(v - speed, 0.025) : Math.max(v - speed, -0.05);
         move(speed);
-        progress(at, to, d, v);
+        progress(at, to, d, goal, meant);
+    }
+
+    /** Half over an edge already: a step back onto firm ground before anything else. */
+    private boolean tipping(Location at) {
+        World w = at.getWorld();
+        int h = (int) Math.floor(at.getY() + 0.3);
+        if (ground(w, at.getBlockX(), at.getBlockZ(), h) >= h - 2) return false;
+        double best = 999, bx = 0, bz = 0;
+        for (int i = 0; i < 8; i++) {
+            double a = Math.toRadians(i * 45), dx = -Math.sin(a), dz = Math.cos(a), off = Math.abs(HeadUtil.wrap((float) (i * 45 - heading)));
+            int g = ground(w, (int) Math.floor(at.getX() + dx * 0.9), (int) Math.floor(at.getZ() + dz * 0.9), h);
+            if (g >= h - 1 && g <= h + 1 && off < best) { best = off; bx = dx; bz = dz; }
+        }
+        if (best > 900) return false;                                             // nothing firm anywhere: then down it goes
+        speed = 0;
+        horse.setVelocity(new Vector(bx * 0.13, horse.getVelocity().getY(), bz * 0.13));
+        return true;
+    }
+
+    /** Right in front of its hooves it goes a long way down (or there's lava)? */
+    private boolean edge(Location at) {
+        double r = Math.toRadians(yaw);
+        int h = (int) Math.floor(at.getY() + 0.3);
+        for (double s = 0.45; s < 1.1 + speed; s += 0.45) {
+            int g = ground(at.getWorld(), (int) Math.floor(at.getX() - Math.sin(r) * s), (int) Math.floor(at.getZ() + Math.cos(r) * s), h);
+            if (g == HOLE || g == BAD) return true;
+            if (g < SPECIAL) return false;
+            if (g <= h - 3 && look(at, yaw, s + 0.5).hole) return true;              // it couldn't get out of there again
+            h = g;
+        }
+        return false;
     }
 
     private void move(double v) {
@@ -359,9 +405,25 @@ final class Mount {
         if (horse.isInWater()) {                                                  // swims: head above the water
             boolean deep = horse.getLocation().add(0, 1.0, 0).getBlock().isLiquid();
             y = deep ? Math.max(y, Math.min(0.12, y + 0.06)) : Math.max(y, -0.03);
+            double up = v > 0.05 ? bank(-Math.sin(r), Math.cos(r)) : 0;            // scrambles up the bank
+            if (up > 0) y = Math.max(y, up > 1.1 ? 0.42 : 0.3);
         }
         horse.setRotation((float) yaw, 0f);
         horse.setVelocity(new Vector(-Math.sin(r) * v, y, Math.cos(r) * v));
+    }
+
+    /** Swimming right up against a bank it can get onto: how far up that is. 0 = no bank. */
+    private double bank(double fx, double fz) {
+        Location at = horse.getLocation();
+        int h = (int) Math.floor(at.getY() + 0.3);
+        double up = 0;
+        for (double o : LINES) {
+            int x = (int) Math.floor(at.getX() + fx * 1.15 - fz * o), z = (int) Math.floor(at.getZ() + fz * 1.15 + fx * o);
+            int g = ground(at.getWorld(), x, z, h);
+            if (g == WALL) g = ground(at.getWorld(), x, z, h + 1);
+            if (g > at.getY() + 0.3 && g <= at.getY() + 2.1 && !at.getWorld().getBlockAt(x, g - 1, z).isLiquid()) up = Math.max(up, g - at.getY());
+        }
+        return up;
     }
 
     /** Horses side by side: each keeps a little clear of the others, and doesn't run up on the one in front. */
@@ -380,8 +442,14 @@ final class Mount {
         apart = clamp(push, 16);
     }
 
+    private int leaps;                          // in a row from the same spot
+    private long leapAt;
+    private Location leapFrom;
+
     /** A jump high enough for what's in the way, and fast enough to come down behind it. */
     private void leap(Ahead a) {
+        leaps = leapFrom != null && leapFrom.getWorld() == horse.getWorld() && now < leapAt + 100 && flat(horse.getLocation(), leapFrom) < 1.5 ? leaps + 1 : 1;
+        leapFrom = horse.getLocation(); leapAt = now;
         double can = most(), up = 0.45;
         int ticks = 0;
         while (up < 1.2) {
@@ -391,8 +459,16 @@ final class Mount {
             if (top >= a.jump && a.over / ticks <= Math.max(gallop(), 0.32) || top >= can + 0.4) break;
             up += 0.02;
         }
-        speed = Math.max(speed, Math.min(Math.max(gallop(), 0.32), a.over / Math.max(1, ticks)));
-        double r = Math.toRadians(yaw);
+        double least = Math.min(Math.max(gallop(), 0.32), a.over / Math.max(1, ticks)), r = Math.toRadians(yaw);
+        speed = Math.max(speed, least);
+        Location at = horse.getLocation();
+        int h = (int) Math.floor(at.getY() + 0.3 + a.land), was = h;
+        for (double s = a.over + 0.6; s < speed * ticks + 1.2 && speed > least; s += 0.6) {   // at a gallop it flies further than it has to: not into the next hole
+            int g = ground(at.getWorld(), (int) Math.floor(at.getX() - Math.sin(r) * s), (int) Math.floor(at.getZ() + Math.cos(r) * s), was);
+            if (g >= SPECIAL && g >= h - 3) { was = g; continue; }
+            speed = Math.max(least, Math.min(speed, (s - 1.2) / ticks));
+            break;
+        }
         horse.setVelocity(new Vector(-Math.sin(r) * speed, up, Math.cos(r) * speed));
         horse.getWorld().playSound(horse.getLocation(), "entity.horse.jump", SoundCategory.NEUTRAL, 0.5f, 1f);
         airUntil = now + 40;
@@ -404,26 +480,47 @@ final class Mount {
 
     private double most() { MountSpec s = b.trait().mountSpec(); return s == null ? 1.6 : s.jump; }
 
+    private final List<Location> shun = new ArrayList<>();   // where it hasn't got through lately
+    private long shunUntil;
+    private final Location[] trail = new Location[5];
+    private int trailAt;
+
     /** Is it getting anywhere? */
-    private void progress(Location at, Location to, double d, double v) {
+    private void progress(Location at, Location to, double d, Location goal, double v) {
         if (now < checkAt) return;
         checkAt = now + 20;
         boolean moved = checkPos == null || checkPos.getWorld() != at.getWorld() || flat(checkPos, at) > 0.8;
         checkPos = at.clone();
+        trail[trailAt++ % trail.length] = checkPos;
+        Location was = trail[trailAt % trail.length];                              // where it was four seconds ago
+        if (was != null && was.getWorld() == at.getWorld() && d > 10 && v > 0.1 && flat(was, at) < 6 && now >= routeAt) {   // to and fro, and gets no further: some other way then
+            if (now > shunUntil) shun.clear();
+            shunUntil = now + 400;
+            if (route != null) shun.add(route.get(Math.min(routeIdx, route.size() - 1)));
+            shun.add(at.clone());
+            while (shun.size() > 6) shun.remove(0);
+            forget();
+            wayRound(at, to, d);
+        }
         if (moved || v < 0.05 || d < 1.5) { if (moved) stuck = Math.max(0, stuck - 1); return; }
         stuck++;
         side = -side;
         sideUntil = now + 40;
-        double st = Math.min(d, 7), on = yawOf(to.getX() - at.getX(), to.getZ() - at.getZ());
+        double st = Math.min(flat(at, goal), 7), on = yawOf(goal.getX() - at.getX(), goal.getZ() - at.getZ());
         tightUntil = now + 100;
         if (stuck == 1 && path != null && look(at, on, st).free >= st - 0.5) { path = null; pathAt = now + 50; return; }   // hangs on something on the way round, and straight on it's clear by now
-        if (stuck == 2) { path = null; findPath(to); if (path == null) wayRound(at, to, d); }
+        if (stuck == 2) {
+            path = null;
+            if (route == null && d > 8 && wayRound(at, to, d)) return;
+            findPath(goal);
+            if (path == null) { route = null; wayRound(at, to, d); }
+        }
         if (stuck == 4 || stuck == 5) {                                            // backs out to where there's the most room, then tries again
             double most = 0, dir = yaw;
             for (int i = 0; i < 12; i++) { double t = rng.nextInt(8) + i * 30, f = look(at, t, 6).free - Math.abs(HeadUtil.wrap((float) (t - on))) / 90; if (f > most) { most = f; dir = t; } }
-            breakOut = dir; breakUntil = now + 22; path = null; pathAt = now + 24;
+            breakOut = dir; breakUntil = now + 22; forget(); pathAt = now + 24;
         }
-        if (stuck == 3 && horse.isOnGround()) { Ahead a = new Ahead(); a.jump = 1.3; a.over = 3; leap(a); }
+        if (stuck == 3 && horse.isOnGround() && !look(at, yaw, 3.6).hole) { Ahead a = new Ahead(); a.jump = 1.3; a.over = 3; leap(a); }
         if (stuck >= 6) {                                                       // no way through for a horse: goes on foot, the horse waits here
             stuck = 0;
             log("HORSE can't get through at " + at.getBlockX() + "," + at.getBlockY() + "," + at.getBlockZ() + " (to " + to.getBlockX() + "," + to.getBlockY() + "," + to.getBlockZ() + ", " + (horse.isInWater() ? "in water, " : "") + (path == null ? "no path" : "path of " + path.size()) + ", ahead " + Combat.fmt(look(at, yawOf(to.getX() - at.getX(), to.getZ() - at.getZ()), 6).free) + ") - on foot");
@@ -438,6 +535,7 @@ final class Mount {
         double over;                            // ... and comes down this far on ...
         double land;                            // ... this much higher (or lower)
         boolean hole;                           // a drop, or something nasty
+        boolean water;                          // it would have to swim
     }
     private static final int WALL = Integer.MIN_VALUE, HOLE = WALL + 1, BAD = WALL + 2, SPECIAL = WALL + 10;
     private static final double[] LINES = {0, 0.65, -0.65};
@@ -449,21 +547,40 @@ final class Mount {
         if (now < tightUntil) return sweep(w, at, fx, fz, max);
         Ahead a = new Ahead();
         a.free = max;
-        int h = (int) Math.floor(at.getY() + 0.3);
-        for (double s = 0.9; s <= max + 0.01; s += 0.9) {
+        int h = (int) Math.floor(at.getY() + 0.3), before = h;
+        boolean swims = horse.isInWater();                                        // so far: out of the water it gets up a bank one block higher than on land
+        double down = -1;                                                        // where it would go down further than it could get up again: it has to lead on from there
+        for (double s = 0.9; s <= max + 0.01 || down > 0 && s - down < 5.4; s += 0.9) {
             int next = SPECIAL, stop = 0;
             for (double o : LINES) {
-                int g = ground(w, (int) Math.floor(at.getX() + fx * s - fz * o), (int) Math.floor(at.getZ() + fz * s + fx * o), h);
+                int x = (int) Math.floor(at.getX() + fx * s - fz * o), z = (int) Math.floor(at.getZ() + fz * s + fx * o), g = ground(w, x, z, h);
+                if (g == WALL && swims && ground(w, x, z, h + 1) == h + 2) g = h + 2;
                 if (g < SPECIAL) { if (stop == 0 || g == BAD) stop = g; } else next = Math.max(next, g);
             }
             if (stop == 0 && next > h && !headroom(w, at, fx, fz, s, h)) stop = WALL;   // a step up, but twigs right over its back
-            if (stop == 0) { h = next; continue; }
+            if (stop == 0 && down > 0 && s - down < 5.4 && cave(w, at.getX() + fx * s, at.getZ() + fz * s, next)) stop = WALL;
+            if (stop == 0) {
+                if (next <= h - 3 && down < 0 && !toBottom) { down = s; before = h; }
+                if (swims) swims = w.getBlockAt((int) Math.floor(at.getX() + fx * s), next - 1, (int) Math.floor(at.getZ() + fz * s)).isLiquid();
+                if (!a.water && s <= max + 0.01) a.water = w.getBlockAt((int) Math.floor(at.getX() + fx * s), next - 1, (int) Math.floor(at.getZ() + fz * s)).isLiquid();
+                h = next;
+                continue;
+            }
+            if (down > 0 && s - down < 5.4) { a.free = down - 0.9; a.hole = true; hurdle(w, at, fx, fz, down, before, a); return a; }   // a pit: not in there
             a.free = s - 0.9;
             a.hole = stop != WALL;
             hurdle(w, at, fx, fz, s, h, a);
             return a;
         }
         return a;
+    }
+
+    private boolean toBottom;                   // what it rides to lies down there itself
+
+    private static boolean cave(World w, double x, double z, int y) {
+        if (w.hasCeiling()) return false;
+        double land = Ground.land(w, x, z);
+        return !Double.isNaN(land) && y < land - 4;
     }
 
     /** The same, but exact: pushes its own box along bit by bit, up steps and down again, the way the game will. */
@@ -515,6 +632,7 @@ final class Mount {
     /** A fence, a hedge, a ledge or a ditch: low and narrow enough to jump, over its whole width? */
     private void hurdle(World w, Location at, double fx, double fz, double s, int h, Ahead a) {
         double can = most(), high = 0, over = 0, land = 0, wide = 0;
+        int floor = Integer.MAX_VALUE;
         for (double o : LINES) {
             double top = 0, first = -1;
             boolean landed = false;
@@ -524,6 +642,7 @@ final class Mount {
                 if (g >= h - 3) {
                     if (first < 0) { if (far > s + 1.4) { landed = true; break; } continue; }   // this side of it is clear anyway
                     landed = true;
+                    floor = Math.min(floor, g);
                     over = Math.max(over, far + 0.9); land = Math.max(land, g - h); wide = Math.max(wide, far - first);
                     break;
                 }
@@ -544,6 +663,13 @@ final class Mount {
             high = Math.max(high, top);
         }
         if (over == 0) return;
+        if (floor < Integer.MAX_VALUE && !toBottom)
+            for (double far = over; far < over + 2.8; far += 0.7) {                 // and not right into the next hole
+                int g = ground(w, (int) Math.floor(at.getX() + fx * far), (int) Math.floor(at.getZ() + fz * far), floor);
+                if (g == HOLE || g == BAD || g >= SPECIAL && g <= floor - 3) return;
+                if (g < SPECIAL) break;
+                floor = g;
+            }
         a.jump = Math.max(high + 0.25, wide > 1.9 ? 1.1 : 0.9);
         a.over = over;
         a.land = land;
@@ -570,6 +696,7 @@ final class Mount {
                 if (bad(am)) return BAD;
                 if (!a.isPassable() && !(k >= 2 && Tag.LEAVES.isTagged(am))) return WALL;   // (twigs at head height: ducks through them)
             }
+            if (y < h) for (int k = h; k <= h + 1; k++) if (!w.getBlockAt(x, k, z).isPassable()) return WALL;   // a branch in its way before it's down there
             return y;
         }
         return HOLE;
@@ -608,16 +735,32 @@ final class Mount {
     }
 
     /** Cliffs, a gorge, a pit: looks at the lie of the land for a longer way round. */
-    private void wayRound(Location at, Location to, double d) {
-        if (now < routeAt || d < 5 || !Route.ready(now) || Ground.underground(at)) return;
+    private boolean wayRound(Location at, Location to, double d) {
+        if (now < routeAt || d < 5 || !Route.ready(now)) return false;
+        if (Ground.underground(at)) { noLandUntil = now + 60; return false; }
         routeAt = now + 60;
-        List<Vector> way = Route.plan(at.getWorld(), at.getX(), at.getY(), at.getZ(), to, Route.ALONE);
-        log("HORSE looks for a way round: " + (way == null ? "none" : way.size() + " points"));
-        if (way == null) return;
-        path = new ArrayList<>();
-        for (Vector v : way) path.add(v.toLocation(at.getWorld()));
-        pathIdx = 0;
-        pathUntil = now + 300;
+        List<Vector> way = Route.plan(at.getWorld(), at.getX(), at.getY(), at.getZ(), to, Route.ALONE, most(), now > shunUntil ? List.of() : shun);
+        StringBuilder pts = new StringBuilder();
+        if (way != null) for (Vector v : way) pts.append(' ').append(v.getBlockX()).append(',').append(v.getBlockY()).append(',').append(v.getBlockZ());
+        log("HORSE looks for a way round from " + at.getBlockX() + "," + at.getBlockY() + "," + at.getBlockZ() + " to " + to.getBlockX() + "," + to.getBlockY() + "," + to.getBlockZ() + ": " + (way == null ? "none" : "via" + pts));
+        if (way == null) { noLandUntil = now + 100; return false; }
+        path = null;
+        route = new ArrayList<>();
+        for (Vector v : way) route.add(v.toLocation(at.getWorld()));
+        routeIdx = 0;
+        routeUntil = now + 300;
+        return true;
+    }
+
+    /** On a longer way round: the next point of it. Otherwise the goal itself. */
+    private Location stage(Location at, Location to, double d) {
+        if (route == null) return to;
+        double left = flat(route.get(route.size() - 1), to);                       // from the end of it to the goal
+        if (now > routeUntil || left > 12 + d * 0.5 && left > d - 4) { forget(); return to; }   // (the goal rides on as well: fine, as long as this still leads nearer to it)
+        while (routeIdx < route.size() && (flat(at, route.get(routeIdx)) < 2
+                || path == null && (now & 3) == 0 && routeIdx + 1 < route.size() && flat(at, route.get(routeIdx + 1)) < 12 && clear(at, route.get(routeIdx + 1)))) { routeIdx++; path = null; }
+        if (routeIdx >= route.size()) { forget(); return to; }
+        return route.get(routeIdx);
     }
 
     /** The point it rides for right now: the next one of its path it can reach in a straight line, or the goal itself. */
@@ -636,7 +779,8 @@ final class Mount {
 
     private boolean clear(Location at, Location q) {
         double d = flat(at, q);
-        return look(at, yawOf(q.getX() - at.getX(), q.getZ() - at.getZ()), d).free >= d - 0.5;
+        Ahead a = look(at, yawOf(q.getX() - at.getX(), q.getZ() - at.getZ()), d);
+        return a.free >= d - 0.5 && (!a.water || horse.isInWater());               // (no short cut through a pond)
     }
 
     /** Room for a horse with its rider there, or right next to it. Null = no. */
@@ -706,7 +850,7 @@ final class Mount {
             }
             if (dt > 0 || target == null) setAt = now;
             target = l == null ? null : l.clone(); entity = e;
-            if (path != null && target != null && flat(path.get(path.size() - 1), target) > 6) path = null;
+            if (path != null && route == null && target != null && flat(path.get(path.size() - 1), target) > 6) path = null;
         }
 
         @Override public void cancelNavigation() { stop(); }

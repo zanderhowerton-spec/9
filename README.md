@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.30.jar
+    mvn package            # -> target/NPCLife-0.9.31.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.30.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.31.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,14 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.31
+- **How often they go for a head web:** `/npcx army headweb 0-100` (percent; `off` = never, `100` = every time they can, whatever their skill), `headweb` shows it.
+- **Death chamber on or off:** `/npcx army deathchamber on|off` (or 0-100 for how often), and the same for the lid over a hole: `/npcx army torturechamber on|off`.
+- All three go for everybody and are saved in config.yml (`combat.headweb*`, `combat.chamber*`, `combat.torture-chamber*`). With `team=<name>` or `army=<name>` only for those soldiers; saved armies keep it. `default` = as usual again. `/npcx army info <name>` shows them.
+- Riders and soldiers on foot plan their way round ponds, pits, trunks and low branches instead of running to and fro in front of them. Horses get out of the water over a bank one block high, keep off the edge of pits, and look where a jump ends. Whoever still gets into a cave under the march is back with the others after eight seconds.
+- `selected` works wherever `team=`, `army=` and `all` do. Saved armies also keep `nodeaggro`.
+- No more "Attempt to teleport removed player" lines in the console when riders are spawned, killed or removed.
 
 ## New in 0.9.30
 - **Line-up and attack.** `/npcx army lineup [here|<x y z>] [size=] [width=] [rows=] [spacing=2] [gap=2.5] [face=front|me|<enemy>] [team=|army=|all]`: the soldiers stand in ranks behind you, looking where you look (you lead them), and hold. `face=me`: in front of you, looking at you. Change it while they stand there: `/npcx army lineup width 20`, `size 60`, `rows 3`, `spacing 2.5`, `gap 3`, `face red`; `lineup info`, `lineup stop`. Someone attacked in line defends himself and falls in again.

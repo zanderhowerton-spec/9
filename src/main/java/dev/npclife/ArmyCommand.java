@@ -82,6 +82,9 @@ final class ArmyCommand {
                 case "fly" -> fly(s, a);
                 case "retreat" -> retreat(s, a);
                 case "leavechance" -> leaveChance(s, a);
+                case "headweb", "headwebs" -> trap(s, a, "headweb", "Head webs");
+                case "deathchamber", "chamber", "death" -> trap(s, a, "chamber", "Death chamber");
+                case "torturechamber", "torture", "lid" -> trap(s, a, "torture-chamber", "Torture chamber");
                 default -> help(s);
             }
         } catch (NumberFormatException ex) { LifeCommand.err(s, "Invalid number."); }
@@ -116,6 +119,9 @@ final class ArmyCommand {
                 "army names reroll [team=..|army=..|all]   <gray>- everyone gets a new real name + unique skin</gray>",
                 "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
                 "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
+                "army headweb [0-100|on|off|default] [team=..|army=..|all]   <gray>- how likely they go for a web in your head when they hit you against a wall (no group = everybody)</gray>",
+                "army deathchamber on|off|<0-100>|default [team=..|army=..|all]   <gray>- blocks round someone who hangs in a head web</gray>",
+                "army torturechamber on|off|<0-100>|default [team=..|army=..|all]   <gray>- a lid over someone in a one-block hole</gray>",
                 "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
                 "army march <route|here|x y z> [loop] [style=coordinated|normal|scattered] [formation=<name>|random] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
                 "army march stop|pause|resume|status|formations   <gray>- formations: column, file, double, line, wide, staggered, wedge, vee, echelon, box, diamond, square, ring, blob, scatter</gray>",
@@ -282,6 +288,8 @@ final class ArmyCommand {
             if (t.kit() != null) m.put("kit", t.kit());
             if (t.mountSpec() != null) m.put("horse", t.mountSpec().save());
             if (t.combatMode() != null) m.put("combat", t.combatMode());
+            if (t.ownNoDeaggro() != null) m.put("nodeaggro", t.ownNoDeaggro());
+            for (String k : LifeTrait.TRAPS) if (t.ownTrap(k) != null) m.put("trap-" + k, t.ownTrap(k));
             for (String g : new String[]{t.team(), t.armyName()})
                 if (g != null && n.getUniqueId().equals(pl.teams().leaderOf(g))) m.put("leader-of", g);
             Location l = n.isSpawned() ? n.getEntity().getLocation() : n.getStoredLocation();
@@ -406,6 +414,8 @@ final class ArmyCommand {
                     if (m.get("style") != null) t.setStyle(String.valueOf(m.get("style")));
                     if (m.get("kit") != null && pl.kits().get(String.valueOf(m.get("kit"))) != null) t.setKit(String.valueOf(m.get("kit")));
                     if (m.get("combat") != null) t.setCombatMode(String.valueOf(m.get("combat")));
+                    if (m.get("nodeaggro") instanceof Boolean nd) t.setNoDeaggro(nd);
+                    for (String trap : LifeTrait.TRAPS) if (m.get("trap-" + trap) instanceof Number n) t.setTrap(trap, n.doubleValue());
                     if (m.get("type") != null) t.setType(String.valueOf(m.get("type")));
                     if (m.get("horse") != null) t.setMount(MountSpec.load(String.valueOf(m.get("horse"))), true);
                     npc.setProtected(!vulnerable);
@@ -853,6 +863,7 @@ final class ArmyCommand {
         if (opt.containsKey("team")) return armyMembers(opt.get("team"));
         if (opt.containsKey("army")) return armyMembers(opt.get("army"));
         if (Arrays.stream(a).anyMatch("all"::equalsIgnoreCase)) return armyMembers(null);
+        if (Arrays.stream(a).skip(2).anyMatch("selected"::equalsIgnoreCase)) return lc.targets(s);
         return null;
     }
 
@@ -1134,6 +1145,7 @@ final class ArmyCommand {
         LifeCommand.say(s, "  Average skill: <white>" + Math.round(skill / ms.size() * 100) + "</white>   Never de-aggro: " + nod + "   Wandering: " + wander);
         LifeCommand.say(s, "  Types: <white>" + (ms.size() - wings) + "</white> normal, <white>" + wings + "</white> elytra" + (wings > 0 ? " (" + inAir + " in the air)" : "")
                 + (horses > 0 ? ". Horses: <white>" + horses + "</white> (" + saddle + " in the saddle)" : ""));
+        LifeCommand.say(s, "  Head webs: " + shares(ms, "headweb") + "   Death chamber: " + shares(ms, "chamber") + "   Torture chamber: " + shares(ms, "torture-chamber"));
         List<String> names = new ArrayList<>();
         for (LifeTrait t : ms) names.add((t.getNPC().isSpawned() ? "" : "<gray>") + org.bukkit.ChatColor.stripColor(t.getNPC().getName()) + (t.getNPC().isSpawned() ? "" : "</gray>"));
         LifeCommand.say(s, "  Soldiers: " + String.join(", ", names));
@@ -1255,6 +1267,76 @@ final class ArmyCommand {
     }
 
     private static boolean isNum(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }
+
+    /**
+     * army headweb|deathchamber|torturechamber [on|off|0-100|default] [team=|army=|all]: whether, and how likely, they go for that trap whenever
+     * they could. Without a group it's the setting for everybody, new soldiers too; with one it's only for those.
+     */
+    private void trap(CommandSender s, String[] a, String key, String name) {
+        List<String> words = new ArrayList<>();
+        for (int i = 2; i < a.length; i++) if (!a[i].contains("=") && !a[i].equalsIgnoreCase("all") && !a[i].equalsIgnoreCase("selected")) words.add(a[i]);
+        String v = words.isEmpty() ? null : words.get(0).toLowerCase(Locale.ROOT);
+        List<LifeTrait> who = picked(s, a, options(a, 2));
+        if (who == null && words.size() > 1) {                                     // "headweb 80 red"
+            who = armyMembers(words.get(1));
+            if (who.isEmpty()) { LifeCommand.err(s, "No soldiers in a team or army called '" + words.get(1) + "'."); return; }
+        }
+        String cmd = "/npcx army " + a[1].toLowerCase(Locale.ROOT);
+        org.bukkit.configuration.file.FileConfiguration cfg = pl.getConfig();
+        double usual = cfg.getDouble("combat." + key + "-chance", 0.6), now = cfg.getBoolean("combat." + key, true) ? usual : 0;
+        if (v == null) {
+            LifeCommand.say(s, name + ": " + percent(key, now) + (who == null ? "" : " usually, " + (who.isEmpty() ? "nobody there" : shares(who, key) + " for these " + who.size())) + ". <gray>" + cmd + " <on|off|0-100> [team=..|army=..]</gray>");
+            if (who == null) {
+                Map<String, List<LifeTrait>> own = new TreeMap<>();
+                for (LifeTrait t : armyMembers(null)) if (t.ownTrap(key) != null) own.computeIfAbsent(t.armyName() != null ? t.armyName() : String.valueOf(t.team()), k -> new ArrayList<>()).add(t);
+                for (Map.Entry<String, List<LifeTrait>> e : own.entrySet()) LifeCommand.say(s, "  <white>" + e.getKey() + "</white>: " + shares(e.getValue(), key) + " (" + e.getValue().size() + " soldier(s))");
+            }
+            return;
+        }
+        Double chance;                                                          // null = back to the usual
+        switch (v) {
+            case "on", "yes", "true" -> chance = usual > 0 ? usual : 0.6;
+            case "off", "no", "false", "never" -> chance = 0.0;
+            case "default", "reset" -> chance = null;
+            case "always" -> chance = 1.0;
+            default -> {
+                try { chance = Math.max(0, Math.min(100, Double.parseDouble(v.replace("%", "")))) / 100; }
+                catch (NumberFormatException ex) { LifeCommand.err(s, cmd + " <0-100|on|off|default> [team=..|army=..|all]   (0 = never, 100 = every time they can)"); return; }
+            }
+        }
+        if (who != null && Arrays.stream(a).noneMatch("all"::equalsIgnoreCase)) {
+            if (who.isEmpty()) { LifeCommand.err(s, "No soldiers there."); return; }
+            for (LifeTrait t : who) t.setTrap(key, chance);
+            LifeCommand.say(s, name + ": " + (chance == null ? "as usual, " + percent(key, now) : percent(key, chance)) + " for <white>" + who.size() + "</white> soldier(s)." + needs(key, chance));
+            return;
+        }
+        if (chance == null) chance = 0.6;
+        cfg.set("combat." + key, chance > 0);
+        if (chance > 0) cfg.set("combat." + key + "-chance", chance);
+        pl.saveConfig();
+        for (LifeTrait t : armyMembers(null)) t.setTrap(key, null);                 // that goes for all of them
+        LifeCommand.say(s, name + ": " + percent(key, chance) + " for everybody, new soldiers too (saved)." + needs(key, chance));
+    }
+
+    /** "off", "60%" - or "on (60%)" for the chambers, which are switched on and off more than anything. */
+    private static String percent(String key, double chance) {
+        String n = trim(Math.round(chance * 1000) / 10.0) + "%";
+        return chance <= 0 ? "<red>off</red>" : key.equals("headweb") ? "<white>" + n + "</white>" : "<green>on</green> (" + n + ")";
+    }
+
+    /** What they need for it, so nobody wonders why nothing happens. */
+    private String needs(String key, Double chance) {
+        if (chance == null || chance <= 0) return "";
+        double min = pl.getConfig().getDouble("combat." + (key.equals("headweb") ? "headweb" : "chamber") + "-min-skill", key.equals("headweb") ? 0.3 : 0.7);
+        return " <gray>They need " + (key.equals("headweb") ? "cobwebs" : "solid blocks") + " in the kit" + (chance < 0.995 && min > 0 ? ", and a skill of at least " + Math.round(min * 100) : "") + ".</gray>";
+    }
+
+    /** "60%", or "off to 100%" if they differ. */
+    private static String shares(List<LifeTrait> ts, String key) {
+        double lo = 1, hi = 0;
+        for (LifeTrait t : ts) { lo = Math.min(lo, t.trap(key)); hi = Math.max(hi, t.trap(key)); }
+        return hi - lo < 0.001 ? percent(key, hi) : percent(key, lo) + " to " + percent(key, hi);
+    }
 
     private void leaveChance(CommandSender s, String[] a) {
         if (a.length < 3) {
@@ -1631,7 +1713,7 @@ final class ArmyCommand {
 
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse"));
+        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
@@ -1642,6 +1724,8 @@ final class ArmyCommand {
                 case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
                 case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
                 case "nodeaggro" -> out.addAll(List.of("on", "off", "default"));
+                case "headweb" -> { out.addAll(List.of("0", "20", "40", "60", "80", "100", "on", "off", "default")); groups(out); }
+                case "deathchamber", "torturechamber" -> { out.addAll(List.of("on", "off", "50", "100", "default")); groups(out); }
                 case "type" -> out.addAll(List.of("normal", "elytra", "elytra:50,normal:50"));
                 case "fly" -> { out.addAll(List.of("circle", "here", "land")); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
                 case "lineup", "line" -> { out.addAll(List.of("here", "width", "size", "rows", "spacing", "gap", "face", "info", "stop", "all", "width=10", "size=50", "face=me")); groups(out); }
@@ -1715,7 +1799,7 @@ final class ArmyCommand {
         else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("type=normal", "type=elytra", "type=elytra:50,normal:50", "army=", "kit=", "mix=", "style=", "formation=", "spacing=", "skin=", "horse=yes", "horse=50%"));
         if (a.length >= 5 && a[1].equalsIgnoreCase("spawn") && Arrays.stream(a).anyMatch(x -> x.startsWith("horse="))) out.addAll(MountSpec.tab());
         String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
-        if (a.length >= 4 && List.of("charge", "surround", "follow", "retreat", "speech", "spread", "march", "wander", "refresh", "update").contains(sub) && !a[2].equalsIgnoreCase("set")
+        if (a.length >= 4 && List.of("charge", "surround", "follow", "retreat", "speech", "spread", "march", "wander", "refresh", "update", "headweb", "deathchamber", "torturechamber").contains(sub) && !a[2].equalsIgnoreCase("set")
                 || a.length >= 5 && sub.equals("skill")) { out.add("all"); groups(out); }
         if (a.length >= 5 && List.of("remove", "select").contains(sub) && a[2].equalsIgnoreCase("near")) { out.add("count="); groups(out); }
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);

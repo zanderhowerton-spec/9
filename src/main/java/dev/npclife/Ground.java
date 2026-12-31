@@ -90,8 +90,13 @@ final class Ground {
         return false;
     }
 
+    /** In a cave, a mine, the Nether. (Treetops overhead don't count.) */
     static boolean underground(Location l) {
-        return l.getBlockY() < l.getWorld().getHighestBlockYAt(l) - 5;
+        World w = l.getWorld();
+        int y = l.getBlockY();
+        if (y >= w.getHighestBlockYAt(l.getBlockX(), l.getBlockZ(), org.bukkit.HeightMap.MOTION_BLOCKING_NO_LEAVES) - 5) return false;
+        double land = land(w, l.getX(), l.getZ());
+        return Double.isNaN(land) || y < land - 6;
     }
 
     /** Like standable(), but never next to lava/fire, and not deep underground (caves) unless allowCave. */

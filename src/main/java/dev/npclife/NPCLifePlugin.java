@@ -192,6 +192,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         NPC n = CitizensAPI.getNPCRegistry().getNPC(e.getEntity());
         if (n == null || !n.hasTrait(LifeTrait.class)) return;
         LifeTrait t = n.getOrAddTrait(LifeTrait.class);
+        if (e.getEntity().isInsideVehicle()) e.getEntity().leaveVehicle();       // falls off the horse
 
         if (t.isArmy()) {                                                        // army NPCs: drop the whole kit (other NPCs keep Citizens' normal drops)
             if (getConfig().getBoolean("army-drop-items", true)) {
