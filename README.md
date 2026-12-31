@@ -58,6 +58,7 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 ## New in 0.9.29
 - **Soldier types.** `/npcx army spawn 100 red type=elytra` (or a mix: `type=elytra:40,normal:60`), and `/npcx army type <type> [team=|army=|all]` for soldiers you already have. `army-default-type` in config.yml sets what you get without `type=`. Types are kept in saved armies and after restarts.
 - **Elytra soldiers** get an elytra and rockets by themselves (whatever their kit) and fly to anything more than 40 blocks away or on another level (a tower, a cliff): marches, charges, chasing enemies, retreats, surrounding, following. Chestplate on the ground, elytra only for flying: they swap when they take off and right after they land. They follow a leader who is flying: a loose swarm round and behind you, at your speed.
+- An elytra soldier that falls or is knocked off something high opens its wings on the way down. If it was ordered up there, it flies back up.
 - They don't fly in the Nether's caves (walls, lava and a roof everywhere) but walk there; on top of the Nether roof they fly. A soldier told to fly from under a roof walks outside first.
 - `/npcx army fly circle [radius=40] [height=30] [seconds=0] [attack=yes|no]`, `fly here`, `fly <x y z>`, `fly <player>`, `fly land`. Circling soldiers go down on enemies they see.
 - Settings: the `elytra:` section in config.yml.

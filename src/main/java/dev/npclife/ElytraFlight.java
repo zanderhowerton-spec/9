@@ -54,7 +54,7 @@ final class ElytraFlight {
     private int climbTicks;
     private Firework rocket;
     private Vector lastPos;
-    private int blocked, pushes, rounds, heldBefore = -1;
+    private int blocked, pushes, rounds, offLevel, heldBefore = -1;
     private double best;                        // closest it got to the goal so far ...
     private long bestAt;                        // ... and when
     private Location bestFor;
@@ -143,13 +143,13 @@ final class ElytraFlight {
         if (active()) {
             if (resting || phase == Phase.DOWN) return true;                      // comes down first
             if (phase == Phase.LAND && spot != null && (stayUp || flat(spot, to) > 24)) { set(Phase.CRUISE); spot = null; }   // it goes on: pulls up again
-            if (goal == null || goal.getWorld() != to.getWorld() || goal.distanceSquared(to) > 9) { if (phase != Phase.LAND) spot = null; wider = 0; }
+            if (goal == null || goal.getWorld() != to.getWorld() || goal.distanceSquared(to) > 9) { if (phase != Phase.LAND) spot = null; wider = 0; offLevel = 0; }
         } else {
             if (!stayUp && !worth(to)) return false;
             if (now() < (enemy != null ? readyAt : walkUntil)) return false;     // in a fight it stays on the ground for a bit; a march goes straight on
             if (!takeOff(false, to)) return false;
         }
-        goal = to.clone(); chase = enemy; stay = stayUp; stayY = atY; ring = null; landing = false; order = null;
+        goal = to.clone(); chase = enemy; stay = stayUp; stayY = atY; ring = null; landing = false; order = null; orderGoal = null;
         return true;
     }
 
@@ -192,7 +192,7 @@ final class ElytraFlight {
         resting = false;
         settle = true;
         if (phase == Phase.LAND) set(Phase.CRUISE);
-        goal = to.clone(); chase = null; stay = false; ring = null; landing = false; spot = null; wider = 0;
+        goal = to.clone(); chase = null; stay = false; ring = null; landing = false; spot = null; wider = 0; offLevel = 0;
         return true;
     }
 
@@ -220,7 +220,7 @@ final class ElytraFlight {
 
     /** Stops whatever it's flying for and comes down close to where it is. */
     void land() {
-        pending = null;
+        pending = null; orderGoal = null;
         Entity e = b.body();
         if (!active() || e == null || frozen()) return;
         if (phase == Phase.DOWN) { redo = null; order = null; return; }
@@ -231,11 +231,11 @@ final class ElytraFlight {
         double s = surface(at.getWorld(), at.getX(), at.getZ(), at.getY()), drop = Double.isNaN(s) ? 10 : Math.max(3, at.getY() - s), r = Math.toRadians(yaw);
         goal = at.clone().add(-Math.sin(r) * drop, 0, Math.cos(r) * drop);          // a bit further on: a glide down, not a spiral
         if (!Double.isNaN(s)) goal.setY(s);
-        spot = null; wider = 0;
+        spot = null; wider = 0; offLevel = 0;
     }
 
     /** Another order took over (or its march / ring ended): comes down, unless that order sends it on. */
-    void newOrder() { if (active() || pending != null) land(); }
+    void newOrder() { orderGoal = null; if (active() || pending != null) land(); }
 
     /** The place it lands becomes its home (where it respawns). */
     void settleWhenDown() { settle = true; }
@@ -275,7 +275,7 @@ final class ElytraFlight {
 
     /** Drops everything at once (teleported, despawned, shut down): no flight, chestplate on. */
     void abort() {
-        pending = null; order = null; redo = null;
+        pending = null; order = null; redo = null; orderGoal = null;
         if (!active()) return;
         softFor(200);
         if (b.body() instanceof Player p && p.isValid()) {
@@ -331,19 +331,57 @@ final class ElytraFlight {
         if (roof) { nextAt = n + 30 + rng.nextInt(20); return false; }            // walks, looks again later
         ElytraGear.refill(p);
         if (Gear.count(p.getInventory(), Material.FIREWORK_ROCKET) == 0 || (!ElytraGear.wearing(p) && Gear.findSlot(p.getInventory(), Material.ELYTRA) < 0)) { nextAt = n + 200; return false; }
-        now = n;
+        fresh(at, n);
         set(Phase.PREP);
         nextAt = n + 3 + rng.nextInt((int) Math.max(1, cfg("takeoff-spread-seconds", 1.5) * 20));   // a crowd goes up in a wave, not all in one tick
+        return true;
+    }
+
+    /** A new flight: everyone flies it a bit differently. */
+    private void fresh(Location at, long n) {
+        now = n;
         height = cfg("height", 22) * (0.75 + rng.nextDouble() * 0.7);
         phaseShift = rng.nextDouble() * 6.28;
         climb = -(52 + rng.nextDouble() * 18);
         climbTicks = 11 + rng.nextInt(7);
         glide = 1.2 + rng.nextDouble() * 0.9;
-        goal = at.clone(); spot = null; spotAt = 0; wider = 0; blocked = 0; lastPos = null; evadeUntil = 0; nearSince = n; rocket = null; rocketAt = 0; cruiseY = Double.NaN; pushes = 0; rounds = 0; outbound = false; bestFor = null; bestAt = n;
+        goal = at.clone(); spot = null; spotAt = 0; wider = 0; blocked = 0; lastPos = null; evadeUntil = 0; nearSince = n; rocket = null; rocketAt = 0; cruiseY = Double.NaN; pushes = 0; rounds = 0; offLevel = 0; outbound = false; bestFor = null; bestAt = n;
         if (b.combat().shieldUp) b.combat().lowerShield();
         if (b.navigator().isNavigating()) b.navigator().cancelNavigation();
+    }
+
+    /**
+     * Fell off something high, or was knocked off: opens its wings on the way down, like a player would, and lands. If it stood where it
+     * had been ordered to fly, it goes back up afterwards.
+     */
+    boolean fell(Player p, long tick) {
+        if (active() || p.getVelocity().getY() > -0.6 || !b.isFlyer() || frozen() || tick < letFall) return false;
+        Location at = p.getLocation();
+        if (p.isDead() || p.isInWater() || p.isInsideVehicle() || p.isClimbing() || roofed(at) || Brain.feetOnBlock(p) || Los.inWeb(p)) return false;
+        if (at.getWorld().rayTraceBlocks(at, new Vector(0, -1, 0), 12, FluidCollisionMode.ALWAYS, true) != null) return false;   // not that deep (a jump in a fight, say)
+        if (!ElytraGear.wearElytra(p)) return false;
+        fresh(at, tick);
+        heldBefore = p.getInventory().getHeldItemSlot();
+        yaw = at.getYaw(); pitch = 50; speed = 0.8;
+        airSince = tick - climbTicks;                                               // no steep climb, straight into a glide
+        rocketAt = tick + 5;
+        double r = Math.toRadians(yaw), s = surface(at.getWorld(), at.getX(), at.getZ(), at.getY()), on = Double.isNaN(s) ? 10 : Math.min(25, at.getY() - s);
+        goal = at.clone().add(-Math.sin(r) * on, 0, Math.cos(r) * on);
+        if (!Double.isNaN(s)) goal.setY(s);
+        chase = null; ring = null; stay = false; stayY = Double.NaN; resting = false; settle = false; landing = true;
+        set(Phase.CRUISE);
+        if (orderGoal != null && orderTries < 3 && orderGoal.getWorld() == at.getWorld() && flat(orderGoal, at) < 40 && orderGoal.getY() > s + 5) {
+            Location post = orderGoal;
+            orderTries++;
+            redo = () -> orderTo(post);
+            redoFor = 20 * 20;
+        }
+        log("ELYTRA fell from " + at(at) + ": wings open");
+        p.setGliding(true);
+        steer(p);
         return true;
     }
+    private long letFall;
 
     /** Room to climb out: free straight up, and at a slant in at least one direction. */
     private static boolean openSky(Player p) {
@@ -464,9 +502,11 @@ final class ElytraFlight {
             if (blocked > 60) {                                                      // can't get out of there: down to the ground, and no more flying for a while
                 log("ELYTRA stuck - dropping down");
                 Runnable again = orderTries < 3 ? order : null;
+                Location post = orderGoal;
                 abort();
                 noFlyUntil = now + 20 * 20;
-                if (again != null) { orderTries++; pending = again; goTo = orderGoal; pendingAt = now + 100; pendingUntil = now + 20 * 25; }
+                letFall = now + 120;
+                if (again != null) { orderTries++; pending = again; goTo = orderGoal = post; pendingAt = now + 100; pendingUntil = now + 20 * 25; }
                 return;
             }
         }
@@ -478,7 +518,7 @@ final class ElytraFlight {
         if (ring != null || stay || resting || phase == Phase.LAND) bestAt = now;
         else {
             if (bestFor != goal) { if (bestFor == null || bestFor.getWorld() != goal.getWorld() || flat(bestFor, goal) > 6) { best = Double.MAX_VALUE; bestAt = now; } bestFor = goal; }
-            double left = flat(at, goal);
+            double left = flat(at, goal) + Math.max(0, goal.getY() - at.getY());   // still climbing up to it counts as getting closer
             if (left < best - 3) { best = left; bestAt = now; }
             if (now - bestAt > 20 * 20) { log("ELYTRA: getting no closer - landing here"); rest(false); noFlyUntil = now + 20 * 30; return; }
         }
@@ -527,7 +567,7 @@ final class ElytraFlight {
                 if (!stay) {
                     if (spot == null && now >= spotAt) findSpot(at);
                     double near = spot == null ? 99 : flat(spot, at), drop = spot == null ? 0 : at.getY() - spot.getY();
-                    if (near > 40) nearSince = now;
+                    if (near > 40 || drop < 3) nearSince = now;
                     if (spot != null && now - airSince > 20) {
                         double off = Math.abs(HeadUtil.wrap((float) (yawOf(spot.getX() - at.getX(), spot.getZ() - at.getZ()) - yaw)));
                         boolean in = near >= drop * 0.65 && near < Math.max(10, drop * glide) && off < 40;   // a normal glide down, straight ahead of it
@@ -600,9 +640,10 @@ final class ElytraFlight {
     /** Has to come down here, whatever its march or ring wants; they carry on once it's on the ground. */
     private void rest(boolean goOn) {
         Runnable again = goOn ? order : null;
+        Location post = orderGoal;
         land();
         resting = true;
-        if (again != null) { redo = again; redoFor = 20 * 60 * 10; }                // an order to fly far: goes on after a rest / as soon as the world is loaded further on
+        if (again != null) { orderGoal = post; redo = again; redoFor = 20 * 60 * 10; }                // an order to fly far: goes on after a rest / as soon as the world is loaded further on
     }
 
     private void steer(Player p) {
@@ -757,16 +798,34 @@ final class ElytraFlight {
         spotAt = now + 15 + rng.nextInt(10);
         if (flat(at, goal) > 150) return;                                          // still a long way off
         spot = clearGround(goal, (chase != null ? 4 : 0) + wider, at.getY());        // next to an enemy, not on its head
+        if (spot != null && Math.abs(spot.getY() - goal.getY()) > 5 && offLevel++ < 8) {   // a tower, a wall: its place up there, not on the ground beside it
+            Location l = level(goal);
+            if (l != null) {
+                spot = clearGround(l, 0, at.getY());
+                if (spot == null || Math.abs(spot.getY() - goal.getY()) > 5) { spot = null; return; }   // nothing free up there this moment: looks again
+            }
+        }
         if (spot == null && flat(at, goal) < 60) {
             wider += 9;
             if (wider > 110) { wider = 0; if (landing && now - phaseAt > 20 * 40) { spot = goal.clone(); } }   // really nothing anywhere: down it goes
         }
     }
 
+    /** The nearest ground at the goal's own height (the goal may lie just off the edge of a tower or a wall). Null = there is none near it. */
+    private Location level(Location to) {
+        double a0 = rng.nextDouble() * Math.PI * 2;
+        for (int r = 0; r <= 12; r += 2)
+            for (int i = 0, n = r == 0 ? 1 : 8 + r; i < n; i++) {
+                double a = a0 + Math.PI * 2 * i / n, x = to.getX() + Math.cos(a) * r, z = to.getZ() + Math.sin(a) * r, s = surface(to.getWorld(), x, z, to.getY());
+                if (Math.abs(s - to.getY()) <= 5) return new Location(to.getWorld(), x, s, z);
+            }
+        return null;
+    }
+
     /** Clear open ground at least minR from there, at about the same height if possible: not water, lava, a treetop, beside a portal, or taken. */
     private Location clearGround(Location to, double minR, double fromY) {
         World w = to.getWorld();
-        Location any = null;
+        Location any = null, brink = null;
         long n = now();
         if (taken.size() > 400) taken.values().removeIf(t -> t < n);
         for (int i = 0; i < 26; i++) {
@@ -779,11 +838,29 @@ final class ElytraFlight {
             if (w.getHighestBlockYAt(bx, bz, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1 != y) continue;   // a treetop
             Location l = Ground.safe(w, x, z, y, true);
             if (l == null || Math.abs(l.getY() - y) > 1) continue;
-            if (Math.abs(l.getY() - to.getY()) <= 5) { any = l; break; }
-            if (any == null) any = l;                                               // clear, but on a roof / much lower: only if nothing better turns up
+            if (Math.abs(l.getY() - to.getY()) <= 5) {
+                if (!edgy(l)) { any = l; brink = null; break; }
+                if (brink == null) brink = l;                                       // right at the edge of a drop
+            } else if (any == null) any = l;                                        // clear, but on a roof / much lower: only if nothing better turns up
         }
+        if (brink != null) any = brink;
         if (any != null) taken.put(key(any.getBlockX(), any.getBlockZ()), n + 100);
         return any;
+    }
+
+    /** Right at the edge of a drop: someone bumps into it, and down it goes. */
+    private static boolean edgy(Location l) {
+        for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) if (drop(l, d[0], d[1])) return true;
+        return false;
+    }
+
+    /** No floor (or wall) within three blocks down, that far to the side. */
+    private static boolean drop(Location l, double dx, double dz) {
+        World w = l.getWorld();
+        int x = (int) Math.floor(l.getX() + dx), z = (int) Math.floor(l.getZ() + dz), y = l.getBlockY();
+        if (!w.isChunkLoaded(x >> 4, z >> 4)) return false;
+        for (int i = 0; i <= 3; i++) { org.bukkit.block.Block bl = w.getBlockAt(x, y - i, z); if (!bl.isPassable() || bl.isLiquid()) return false; }
+        return true;
     }
 
     private static long key(int x, int z) { return ((long) x << 32) ^ (z & 0xffffffffL); }
@@ -842,7 +919,8 @@ final class ElytraFlight {
         dropRocket();
         p.setGliding(false);
         p.setFallDistance(0f);
-        p.setVelocity(dir(yaw, 0).multiply(Math.min(0.25, speed * 0.4)).setY(-0.15));   // a step or two to run it out
+        Vector on = dir(yaw, 0);
+        p.setVelocity(on.clone().multiply(drop(at, on.getX() * 1.3, on.getZ() * 1.3) ? 0 : Math.min(0.25, speed * 0.4)).setY(-0.15));   // a step or two to run it out, but not over an edge
         HeadUtil.apply(p, (float) yaw, 5f, false);
         softFor(60);
         chestAt = now + 2 + rng.nextInt(4);

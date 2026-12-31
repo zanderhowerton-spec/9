@@ -221,6 +221,7 @@ final class Brain {
         if (e == null) return;
         if (flight.active() && e instanceof Player fp && flight.tick(fp, now)) return;   // in the air: nothing else steers it (also when nobody is close)
         flight.retry(now);
+        if (e instanceof Player fp && flight.fell(fp, now)) return;
         lavaGuard(e);
         if (!near) return;
         if (e instanceof Player fp) flight.idle(fp, now);
