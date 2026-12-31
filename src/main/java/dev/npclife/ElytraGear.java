@@ -39,12 +39,32 @@ final class ElytraGear {
     private static boolean chestplate(ItemStack it) { return !Gear.isAir(it) && it.getType().name().endsWith("_CHESTPLATE"); }
     static boolean wearing(Player p) { ItemStack c = p.getInventory().getChestplate(); return !Gear.isAir(c) && c.getType() == Material.ELYTRA; }
 
+    /** Unbreaking III, Mending and Curse of Vanishing (it's gone when the soldier dies, so nobody loots a pile of elytras). True if something was missing. */
+    private static boolean enchant(ItemStack it) {
+        if (Gear.isAir(it) || it.getType() != Material.ELYTRA) return false;
+        if (it.getEnchantmentLevel(Enchantment.UNBREAKING) >= 3 && it.containsEnchantment(Enchantment.MENDING) && it.containsEnchantment(Enchantment.VANISHING_CURSE)) return false;
+        ItemMeta m = it.getItemMeta();
+        if (m.getEnchantLevel(Enchantment.UNBREAKING) < 3) m.addEnchant(Enchantment.UNBREAKING, 3, true);
+        if (!m.hasEnchant(Enchantment.MENDING)) m.addEnchant(Enchantment.MENDING, 1, true);
+        if (!m.hasEnchant(Enchantment.VANISHING_CURSE)) m.addEnchant(Enchantment.VANISHING_CURSE, 1, true);
+        it.setItemMeta(m);
+        return true;
+    }
+
     /** Makes sure an elytra soldier has an elytra and rockets. Never throws away a one-of-a-kind item to make room. */
     static void ensure(Player p) {
         PlayerInventory inv = p.getInventory();
         if (!wearing(p) && Gear.findSlot(inv, Material.ELYTRA) < 0) {
-            ItemStack e = mark(new ItemStack(Material.ELYTRA), m -> { m.addEnchant(Enchantment.UNBREAKING, 3, true); m.addEnchant(Enchantment.MENDING, 1, true); });
+            ItemStack e = mark(new ItemStack(Material.ELYTRA), m -> { });
+            enchant(e);
             put(p, e, false);
+        }
+        for (int i = 0; i < 36; i++) { ItemStack it = inv.getItem(i); if (enchant(it)) inv.setItem(i, it); }   // also one that came with its kit
+        ItemStack worn = inv.getChestplate();
+        if (enchant(worn)) {
+            inv.setChestplate(worn);
+            NPC n = net.citizensnpcs.api.CitizensAPI.getNPCRegistry().getNPC(p);
+            if (n != null) KitManager.slot(n.getOrAddTrait(net.citizensnpcs.api.trait.trait.Equipment.class), "CHESTPLATE", worn);
         }
         if (Gear.count(inv, Material.FIREWORK_ROCKET) >= 8) return;
         int s = Gear.findSlot(inv, Material.FIREWORK_ROCKET);

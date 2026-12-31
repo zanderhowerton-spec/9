@@ -28,6 +28,20 @@ final class CombatListener implements Listener {
     /** Last splash-potion throw of real players (tick): NPCs punish an opponent who is potting. */
     static final Map<UUID, Long> lastPot = new HashMap<>();
 
+    private record Knock(long tick, org.bukkit.util.Vector push) { }
+    private static final Map<UUID, Knock> knocks = new HashMap<>();
+
+    /** The push a real player got within the last few ticks (their game only shows it a moment later), or null. */
+    static org.bukkit.util.Vector knock(Entity e, long now, int ticks) {
+        Knock k = knocks.get(e.getUniqueId());
+        return k == null || now - k.tick > ticks ? null : k.push.clone();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onKnock(org.bukkit.event.player.PlayerVelocityEvent e) {
+        if (!Combat.isNpc(e.getPlayer())) knocks.put(e.getPlayer().getUniqueId(), new Knock(NPCLifePlugin.get().brains().now(), e.getVelocity()));
+    }
+
     @EventHandler
     public void onPot(ProjectileLaunchEvent e) {
         if (e.getEntity() instanceof ThrownPotion tp && tp.getShooter() instanceof Player p && !Combat.isNpc(p))
@@ -54,7 +68,7 @@ final class CombatListener implements Listener {
     }
 
     @EventHandler
-    public void onQuit(PlayerQuitEvent e) { lastSwing.remove(e.getPlayer().getUniqueId()); lastPot.remove(e.getPlayer().getUniqueId()); }
+    public void onQuit(PlayerQuitEvent e) { lastSwing.remove(e.getPlayer().getUniqueId()); lastPot.remove(e.getPlayer().getUniqueId()); knocks.remove(e.getPlayer().getUniqueId()); }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent e) {
@@ -65,7 +79,7 @@ final class CombatListener implements Listener {
         Combat attacker = Combat.of(damager);
         if (attacker != null && e.getDamager() == damager && !Los.clearForAttack(damager, e.getEntity())) { e.setCancelled(true); return; }   // not through webs / blocks
         if (attacker != null && e.getDamager() == damager && e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you
+                && !attacker.brain.mount.lancing() && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you (a lance is aimed by the game itself)
         if (attacker != null && !Combat.cfgB("friendly-fire", false)) {          // army never hurts its own team
             String dt = tm.teamOf(damager), vt = tm.teamOf(e.getEntity());
             if (dt != null && dt.equalsIgnoreCase(vt)) { e.setCancelled(true); return; }

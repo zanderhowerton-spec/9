@@ -31,7 +31,7 @@ final class BrainManager {
     void stop() {
         if (task != null) task.cancel();
         Cleanup.flush();
-        for (LifeTrait t : new ArrayList<>(traits)) t.brain().shutdown();
+        for (LifeTrait t : new ArrayList<>(traits)) try { t.brain().shutdown(); } catch (Throwable ex) { plugin.getLogger().log(java.util.logging.Level.WARNING, "Shutting down " + t.getNPC().getName(), ex); }
         traits.clear();
     }
 
@@ -119,6 +119,36 @@ final class BrainManager {
         return best;
     }
 
+    /** Everyone that name stands for and who is in the world right now: a player, a team (its players and soldiers) or an army. */
+    List<Entity> group(String name) {
+        List<Entity> out = new ArrayList<>();
+        Player named = Bukkit.getPlayerExact(name);
+        if (named != null) { out.add(named); return out; }
+        for (Entity e : pool) {
+            if (!e.isValid() || e.isDead()) continue;
+            String ct = plugin.teams().teamOf(e);
+            if (ct != null && ct.equalsIgnoreCase(name)) out.add(e);
+        }
+        for (LifeTrait t : traits) if (name.equalsIgnoreCase(t.armyName()) && t.getNPC().isSpawned() && !out.contains(t.getNPC().getEntity())) out.add(t.getNPC().getEntity());
+        return out;
+    }
+
+    /** Everyone hostile to these soldiers within that distance of any of them. */
+    List<Entity> hostilesNear(List<LifeTrait> ts, double range) {
+        List<Entity> out = new ArrayList<>();
+        for (Entity e : pool) {
+            if (!e.isValid() || e.isDead() || (e instanceof Player p && !Combat.isNpc(p) && p.getGameMode() == GameMode.CREATIVE && !Combat.cfgB("attack-creative", false))) continue;
+            String ct = plugin.teams().teamOf(e);
+            if (ct == null) continue;
+            for (LifeTrait t : ts) {
+                if (t.team() == null || !t.getNPC().isSpawned() || !plugin.teams().areHostile(t.team(), ct)) continue;
+                Location l = t.getNPC().getEntity().getLocation();
+                if (l.getWorld() == e.getWorld() && l.distanceSquared(e.getLocation()) <= range * range) { out.add(e); break; }
+            }
+        }
+        return out;
+    }
+
     int attackersOf(Entity target, Combat self) {
         int n = 0;
         for (LifeTrait o : traits) { Combat c = o.brain().combat(); if (c != self && c.target == target && c.state == Combat.State.ENGAGE) n++; }
@@ -141,21 +171,6 @@ final class BrainManager {
             if (e.getWorld() == me.getWorld() && e.getLocation().distanceSquared(me.getLocation()) <= r * r) out.add(e);
         }
         return out;
-    }
-
-    /** Each attacker of one target gets its own angle around it, so a group spreads out instead of stacking. */
-    double slotAngle(Combat self) {
-        if (self.target == null) return 0;
-        List<Integer> ids = new ArrayList<>();
-        ids.add(self.t.getNPC().getId());
-        for (LifeTrait o : traits) {
-            Combat c = o.brain().combat();
-            if (c != self && c.target == self.target && o.getNPC().isSpawned() && sameTeam(self.t, o)) ids.add(o.getNPC().getId());
-        }
-        java.util.Collections.sort(ids);
-        int idx = ids.indexOf(self.t.getNPC().getId()), n = ids.size();
-        double base = (self.target.getUniqueId().hashCode() & 0xFFFF) / 65535.0 * Math.PI * 2 + (tick / 400.0) * 0.5;
-        return base + idx * (Math.PI * 2 / n);
     }
 
     void register(LifeTrait t) { traits.add(t); }

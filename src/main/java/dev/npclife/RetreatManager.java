@@ -31,7 +31,7 @@ final class RetreatManager {
         final LifeTrait t;
         Location goal;
         boolean jumpy, pearled;
-        long retargetAt, pearlAt = -1;
+        long retargetAt, pearlAt = -1, setOff;
         Location pearlSpot;
         int prevSlot = -1;
         Runner(LifeTrait t) { this.t = t; }
@@ -61,9 +61,7 @@ final class RetreatManager {
         List<LifeTrait> members = new ArrayList<>();
         for (LifeTrait t : soldiers) if (t.getNPC().isSpawned()) members.add(t);
         if (members.isEmpty()) return 0;
-        plugin.surround().release(members);
-        plugin.march().release(members);
-        release(members);
+        plugin.release(members, null);
         World w = members.get(0).getNPC().getEntity().getWorld();
         members.removeIf(t -> t.getNPC().getEntity().getWorld() != w);
         // where are we, where are they?
@@ -110,6 +108,7 @@ final class RetreatManager {
             Runner u = new Runner(t);
             u.goal = goal;
             u.jumpy = rng.nextDouble() < cfg("sprint-jump-chance", 0.85);
+            u.setOff = now + rng.nextInt(14);                                    // some turn and run at once, some a moment later
             r.runners.add(u);
             Brain b = t.brain();
             b.combat().suppressed = true;                                        // turns its back and runs: no fighting on the way
@@ -184,11 +183,11 @@ final class RetreatManager {
 
     private void drive(Runner u, Entity e, Location here, double d, long now) {
         Brain b = u.t.brain();
-        if (b.escaping()) return;
-        if (u.pearlAt < 0 && b.flight.worth(u.goal) && b.flight.flyTo(u.goal, null)) return;   // elytra soldier: flies off
+        if (b.escaping() || now < u.setOff) return;
+        if (u.pearlAt < 0 && b.flight.flyOff(u.goal)) return;                   // elytra soldier: flies off
         if (u.pearlAt >= 0) { pearlTick(u, e, now); return; }
         // an enemy right on it: some throw ONE pearl away (they conserve pearls - most just run)
-        if (!u.pearled && e instanceof Player p && d > 12) {
+        if (!u.pearled && !b.combat().wings(e) && e instanceof Player p && d > 12) {
             Entity foe = b.combat().nearestHostile(cfg("pearl-if-enemy-within", 7));
             if (foe != null && Gear.findSlot(p.getInventory(), Material.ENDER_PEARL) >= 0 && p.getCooldown(Material.ENDER_PEARL) <= 0) {
                 u.pearled = true;                                                // decides once
@@ -252,7 +251,7 @@ final class RetreatManager {
             p.setCooldown(Material.ENDER_PEARL, 20);
             p.swingMainHand();
         }
-        if (u.prevSlot >= 0) { final int ps = u.prevSlot; Bukkit.getScheduler().runTaskLater(plugin, () -> { if (p.isValid()) p.getInventory().setHeldItemSlot(ps); }, 8L); u.prevSlot = -1; }
+        if (u.prevSlot >= 0) { final int ps = u.prevSlot; NPCLifePlugin.later(8, () -> { if (p.isValid()) p.getInventory().setHeldItemSlot(ps); }); u.prevSlot = -1; }
         u.pearlAt = -1;
         u.retargetAt = now + 30;                                                 // wait for the pearl to land before pathing again
     }

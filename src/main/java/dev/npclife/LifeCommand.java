@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
 
 final class LifeCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("select", "behavior", "personality", "look", "jump", "sprint",
-            "sneak", "eat", "army", "team", "combat", "sprintjump", "use", "group", "sequence", "wander", "interact", "swing", "wave", "hold", "hotbar", "stop", "debug", "reload", "help");
+            "sneak", "eat", "army", "horse", "team", "combat", "sprintjump", "use", "group", "sequence", "wander", "interact", "swing", "wave", "hold", "hotbar", "stop", "debug", "reload", "help");
     private static final List<String> BEH = List.of("enable", "disable", "randomize", "set", "personality", "info", "save",
             "probability", "cooldown", "duration", "toggle", "think", "awareness", "lookspeed", "speed", "affinity", "walkrange");
 
@@ -93,6 +93,7 @@ final class LifeCommand implements TabExecutor {
                 case "sprintjump" -> sprintJump(s, a);
                 case "eat" -> targets(s).forEach(t -> t.brain().eatNow());
                 case "army" -> army.handle(s, a);
+                case "horse", "horses" -> { String[] b = new String[a.length + 1]; b[0] = "army"; System.arraycopy(a, 0, b, 1, a.length); army.horse(s, b); }   // the same command for any selected NPCs
                 case "team" -> teamCmd.handle(s, a);
                 case "combat" -> combatCmd.handle(s, a);
                 case "use" -> use(s, a);
@@ -484,6 +485,7 @@ final class LifeCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender s, Command c, String label, String[] a) {
         if (a.length >= 2 && a[0].equalsIgnoreCase("army")) return army.tab(a);
+        if (a.length >= 2 && a[0].equalsIgnoreCase("horse")) { String[] b = new String[a.length + 1]; b[0] = "army"; System.arraycopy(a, 0, b, 1, a.length); return army.tab(b); }
         if (a.length >= 2 && a[0].equalsIgnoreCase("team")) return teamCmd.tab(a);
         if (a.length >= 2 && a[0].equalsIgnoreCase("combat")) return combatCmd.tab(a);
         List<String> out = new ArrayList<>();

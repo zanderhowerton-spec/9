@@ -35,6 +35,14 @@ final class HeadUtil {
 
     static float wrap(float a) { a %= 360f; if (a >= 180f) a -= 360f; if (a < -180f) a += 360f; return a; }
 
+    /** Flying: the body follows the flight, the head looks somewhere else. */
+    static void fly(Entity e, float body, float pitch, float head) {
+        init();
+        e.setRotation(body, pitch);
+        if (headYaw == null) return;
+        try { headYaw.invoke(null, e, head); } catch (Throwable ex) { headYaw = null; }
+    }
+
     static void apply(Entity e, float yaw, float pitch, boolean navigating) {
         init();
         if (navigating && headYaw != null) {

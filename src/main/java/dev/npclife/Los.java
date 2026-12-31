@@ -34,10 +34,22 @@ final class Los {
         return true;
     }
 
-    /** Is any part of this entity inside a cobweb (feet or head block)? */
-    static boolean inWeb(Entity e) {
-        Block f = e.getLocation().getBlock();
-        return f.getType() == Material.COBWEB || f.getRelative(0, 1, 0).getType() == Material.COBWEB;
+    /** Caught in a cobweb: any part of its body, from the feet to the top of the head? */
+    static boolean inWeb(Entity e) { return webOn(e) != null; }
+
+    /** The web an entity is caught in (the lowest one its body is really in, not just brushing), or null. */
+    static Block webOn(Entity e) {
+        org.bukkit.util.BoundingBox bb = e.getBoundingBox();
+        World w = e.getWorld();
+        int x0 = (int) Math.floor(bb.getMinX() + 0.1), x1 = (int) Math.floor(bb.getMaxX() - 0.1), z0 = (int) Math.floor(bb.getMinZ() + 0.1), z1 = (int) Math.floor(bb.getMaxZ() - 0.1);
+        if (!w.isChunkLoaded(x0 >> 4, z0 >> 4) || !w.isChunkLoaded(x1 >> 4, z1 >> 4)) return null;
+        for (int y = (int) Math.floor(bb.getMinY() + 0.001); y <= (int) Math.floor(bb.getMaxY() - 0.02); y++)
+            for (int x = x0; x <= x1; x++)
+                for (int z = z0; z <= z1; z++) {
+                    Block b = w.getBlockAt(x, y, z);
+                    if (b.getType() == Material.COBWEB) return b;
+                }
+        return null;
     }
 
     /** Fully covered by webs: feet AND upper body are inside web blocks, so there is nothing left to hit. */
@@ -55,24 +67,31 @@ final class Los {
 
     /**
      * Where a melee hit can land, or null if it can't. A web only covers its own block (like in vanilla): someone with a web at
-     * their feet can still be hit on the part that sticks out of it. The way there must not touch a web, and nothing can be hit
-     * from inside a web at eye height. Someone covered by webs from head to toe can't be hit at all.
+     * their feet can still be hit on the part that sticks out of it, and someone half behind a block on the part that's in view. The
+     * way there must not touch a web, and nothing can be hit from inside a web at eye height. Someone covered by webs from head to toe
+     * can't be hit at all.
      */
-    static Vector attackPoint(Entity from, Entity to) {
-        if (from.getWorld() != to.getWorld()) return null;
-        Location a = from instanceof LivingEntity la ? la.getEyeLocation() : from.getLocation().add(0, 1.6, 0);
-        if (a.getBlock().getType() == Material.COBWEB) return null;
-        Vector eye = a.toVector();
+    static Vector attackPoint(Entity from, Entity to) { return attackPoint(from, to, 0); }
+
+    /** The same from a bit higher up - at that height of a jump. */
+    static Vector attackPoint(Entity from, Entity to, double up) {
+        return from.getWorld() != to.getWorld() ? null : attackPoint((from instanceof LivingEntity la ? la.getEyeLocation() : from.getLocation().add(0, 1.6, 0)).toVector().add(new Vector(0, up, 0)), to);
+    }
+
+    /** The same for eyes at any spot in their world. */
+    static Vector attackPoint(Vector eye, Entity to) {
+        World w = to.getWorld();
+        if (w.getBlockAt(eye.getBlockX(), eye.getBlockY(), eye.getBlockZ()).getType() == Material.COBWEB) return null;
         if (!inWeb(to)) {
             Vector mid = to.getLocation().add(0, to.getHeight() * 0.6, 0).toVector();
-            return clearLine(from.getWorld(), eye, mid) ? mid : null;
+            if (clearLine(w, eye, mid)) return mid;
         }
         org.bukkit.util.BoundingBox bb = to.getBoundingBox();
         double x = Math.max(bb.getMinX(), Math.min(bb.getMaxX(), eye.getX())), z = Math.max(bb.getMinZ(), Math.min(bb.getMaxZ(), eye.getZ()));
         java.util.List<Vector> open = new java.util.ArrayList<>();
         for (double f : HEIGHTS) {
             Vector v = new Vector(x, bb.getMinY() + bb.getHeight() * f, z);
-            if (clearLine(from.getWorld(), eye, v)) open.add(v);
+            if (clearLine(w, eye, v)) open.add(v);
         }
         return open.isEmpty() ? null : open.get(open.size() / 2);                   // the middle of what sticks out
     }

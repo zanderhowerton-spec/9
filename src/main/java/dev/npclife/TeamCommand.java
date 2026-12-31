@@ -24,7 +24,7 @@ final class TeamCommand {
         for (String l : new String[]{
                 "team create <name> | delete <name> | list | info <name>",
                 "team add <name> me|<player>|selected|army|near <radius>   <gray>(remove works the same way)</gray>",
-                "team hostile <teamA> <teamB> [true|false]   <gray>- teams that are enemies fight each other</gray>"})
+                "team hostile <teamA> <teamB> [on|off]   <gray>- teams that are enemies fight each other</gray>"})
             LifeCommand.say(s, "<white>/npcx " + l);
     }
 
@@ -59,10 +59,10 @@ final class TeamCommand {
                     LifeCommand.say(s, (sub.equals("add") ? "Added " : "Removed ") + "<white>" + n + "</white> member(s) " + (sub.equals("add") ? "to " : "from ") + name + ".");
                 }
                 case "hostile" -> {
-                    if (a.length < 4) { LifeCommand.err(s, "/npcx team hostile <teamA> <teamB> [true|false]"); return; }
+                    if (a.length < 4) { LifeCommand.err(s, "/npcx team hostile <teamA> <teamB> [on|off]"); return; }
                     String b = a[3].toLowerCase(Locale.ROOT);
                     if (!tm.exists(name) || !tm.exists(b)) { LifeCommand.err(s, "Both teams must exist."); return; }
-                    boolean on = a.length < 5 || !a[4].equalsIgnoreCase("false");
+                    boolean on = a.length < 5 || !java.util.Set.of("false", "off", "no").contains(a[4].toLowerCase(Locale.ROOT));
                     tm.setHostile(name, b, on);
                     LifeCommand.say(s, "<white>" + name + "</white> and <white>" + b + "</white> are now " + (on ? "<red>enemies</red>." : "neutral."));
                 }
@@ -130,7 +130,7 @@ final class TeamCommand {
             out.addAll(List.of("me", "selected", "army", "near"));
             for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
         } else if (a.length == 4 && a[1].equalsIgnoreCase("hostile")) out.addAll(pl.teams().names());
-        else if (a.length == 5 && a[1].equalsIgnoreCase("hostile")) out.addAll(List.of("true", "false"));
+        else if (a.length == 5 && a[1].equalsIgnoreCase("hostile")) out.addAll(List.of("on", "off"));
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
         return out;

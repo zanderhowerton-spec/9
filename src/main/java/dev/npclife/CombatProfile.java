@@ -11,7 +11,8 @@ final class CombatProfile {
     double aggression, healAt, retreatAt, chaseLimit, shieldUse, utility, confidenceBase;
     boolean unpredictable, elite;                 // elite = APEX (skill 0.97+): never misses, best at every mechanic
     double mistake, fuzz;
-    double pearlAff, windAff, webAff, potAff, iceAff, pathBias, spreadR, navMargin;   // personal habits: no two NPCs decide alike
+    double pearlAff, windAff, webAff, potAff, iceAff, navMargin;   // personal habits: no two NPCs decide alike
+    double tempo, rush, sharp;                    // how quickly it changes direction, how often it jumps in, how soon it sets off
 
     /** Can this player do the technique at all? (beginners can't w-tap, jump-crit, wind-charge, ...) */
     boolean has(double minSkill) { return elite || skill + fuzz >= minSkill; }
@@ -35,8 +36,9 @@ final class CombatProfile {
         p.webAff = 0.3 + rng.nextDouble();
         p.potAff = 0.4 + rng.nextDouble() * 0.8;
         p.iceAff = 0.3 + rng.nextDouble();
-        p.pathBias = (rng.nextDouble() - 0.5) * 2.6;               // everyone takes a slightly different line when pathing
-        p.spreadR = 4.0 + rng.nextDouble() * 8.0;
+        p.tempo = 0.55 + rng.nextDouble() * 1.2;
+        p.rush = rng.nextDouble();
+        p.sharp = (0.4 + rng.nextDouble()) * (1.25 - 0.7 * p.skill);
         p.navMargin = 1.4 + rng.nextDouble() * 1.8;                  // every player unlocks techniques at a slightly different level
         p.moveScale = 0.92 + rng.nextDouble() * 0.12;
         int patience;
@@ -54,7 +56,7 @@ final class CombatProfile {
         if (p.skill >= 0.75) p.healAt = Math.max(p.healAt, 0.55);   // high tiers heal around 6 hearts, before it gets dangerous
         if (p.elite) {                                              // APEX: the best player you can make
             p.reactionTicks = 2; p.thinkTicks = 2; p.aimSpeed = 70; p.aimNoise = 0; p.mistake = 0; p.fuzz = 0; p.moveScale = 1.05;
-            p.pearlAff = 1.2; p.windAff = 1.2; p.webAff = 1.2; p.potAff = 1.2; p.iceAff = 1.2; p.pathBias = 0;
+            p.pearlAff = 1.2; p.windAff = 1.2; p.webAff = 1.2; p.potAff = 1.2; p.iceAff = 1.2;
             p.utility = 1.0; p.healAt = 0.6; p.retreatAt = 0.22; p.shieldUse = 0.9; p.chaseLimit = 150; p.confidenceBase = 0.9;
             p.aggression = Math.max(p.aggression, 0.8);
         }

@@ -89,12 +89,12 @@ public class LifeTrait extends Trait {
         if (flyer()) brain.flight.softFor(200);                                  // it may have been in mid-air when the server stopped
         if (kit == null && !flyer()) return;
         final String k = kit;
-        Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> {
+        NPCLifePlugin.later(5, () -> {
             if (!getNPC().isSpawned()) return;
             Kit kk = NPCLifePlugin.get().kits().get(k);
             if (kk != null) KitManager.apply(getNPC(), kk);
             else if (flyer() && getNPC().getEntity() instanceof org.bukkit.entity.Player pl) ElytraGear.ensure(pl);
-        }, 5L);
+        });
     }
 
     void setEnabled(boolean on) {
@@ -177,12 +177,19 @@ public class LifeTrait extends Trait {
     /** Goes up every time it gets a new body: whatever it was looking at has to be set again. */
     int bodies() { return bodies; }
 
+    private MountSpec mount;
+    /** Its horse, or null: a soldier on foot. */
+    MountSpec mountSpec() { return mount; }
+    /** A horse for it (null = none any more). */
+    void setMount(MountSpec m, boolean fresh) { mount = m; brain.mount.update(fresh); }
+
     @Override public void onDespawn(DespawnReason why) {
+        brain.mount.riderGone(why);
         awayAt = why == DespawnReason.DEATH || why == DespawnReason.REMOVAL ? -1 : NPCLifePlugin.get().brains().now();
         unloaded = why == DespawnReason.CHUNK_UNLOAD || why == DespawnReason.WORLD_UNLOAD;
         onDespawn();
     }
-    @Override public void onSpawn() { awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); applyKitLater(); }
+    @Override public void onSpawn() { awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); brain.mount.respawned(); applyKitLater(); }
     @Override public void onDespawn() { brain.flight.freeze(); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
     @Override public void onRemove() { awayAt = -1; brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
 
@@ -197,6 +204,7 @@ public class LifeTrait extends Trait {
         y.set("home", homeDist);
         y.set("group", group);
         y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro); y.set("type", type);
+        y.set("horse", mount == null ? null : mount.save());
         y.set("personality", personalityName);
         if (hasCenter) { y.set("center.world", cWorld); y.set("center.x", cx); y.set("center.y", cy); y.set("center.z", cz); }
         y.set("seq.name", seqName); y.set("seq.loop", seqLoop); y.set("seq.combine", seqCombine);
@@ -226,6 +234,7 @@ public class LifeTrait extends Trait {
         noDeaggro = y.isBoolean("noDeaggro") ? y.getBoolean("noDeaggro") : null;
         type = SoldierType.parse(y.getString("type", SoldierType.NORMAL));
         if (type == null) type = SoldierType.NORMAL;
+        mount = MountSpec.load(y.getString("horse", null));
         personalityName = y.getString("personality", "default");
         if (y.isConfigurationSection("center")) {
             hasCenter = true; cWorld = y.getString("center.world");

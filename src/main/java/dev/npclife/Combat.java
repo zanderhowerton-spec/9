@@ -8,6 +8,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.SoundCategory;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -92,7 +93,7 @@ final class Combat {
     private Vector hopPrev;
     private final java.util.EnumMap<Weapons.Kind, Long> readyAt = new java.util.EnumMap<>(Weapons.Kind.class);
     private double pathFlip;
-    private long rolledFor = -1, critPlanFor = -1, hopFor = -1, pursuitHopAt;
+    private long rolledFor = -1, critPlanFor = -1, hopFor = -1;
     private boolean critPlan, airEpisode, airGuard;
     long alertUntil, gapUntil, critBoostUntil;
 
@@ -166,6 +167,7 @@ final class Combat {
     }
 
     static boolean airborne(Entity x) {
+        if (x.getVehicle() instanceof LivingEntity v) x = v;                      // on horseback: it's the horse's feet that count
         if (x.isOnGround() || x.isInWater()) return false;
         return !(x instanceof LivingEntity le && le.isClimbing());
     }
@@ -175,6 +177,9 @@ final class Combat {
     Brain brainRef() { return brain; }
     void hop() { brain.hop(); }
     void forceAim(float y, float p, int ticks) { ovYaw = y; ovPitch = p; aimOvUntil = now + ticks; ovSoft = false; }
+    /** The quick, exact move of the crosshair onto a block it's about to click. */
+    void flick(float y, float p, int ticks) { forceAim(y, p, ticks); flickUntil = now + ticks; }
+    private long flickUntil;
     private boolean ovSoft;
     private long faceAwaySince = -1;
     private float awayPitch;
@@ -244,6 +249,7 @@ final class Combat {
             if (now - shoreSince > 160) { shoreHold = false; shoreTired = true; }
         }
         boolean losing = !prof.has(0.6) && (confidence < 0.22 || (frac < 0.35 && tFrac > frac + 0.3));
+        if (now >= fearAt) { fearAt = now + (fear ? 50 + rng.nextInt(120) : 24 + rng.nextInt(50)); fear = losing && !fear && rng.nextDouble() > prof.aggression; }   // loses its nerve for a while, then pulls itself together - it doesn't change its mind every moment
         State next;
         if (healingNow && util.healSafe(dist)) next = State.HEAL;
         else if (frac <= prof.healAt && util.hasHealing() && !healingNow && !(now < aggroUntil && frac > 0.3)) {
@@ -255,7 +261,7 @@ final class Combat {
             else if (t.noDeaggro()) next = safeNow || util.nextHealIsSplash() || frac < 0.2 ? State.HEAL : State.ENGAGE;   // no backing off: heals right there, or keeps fighting
             else next = (safeNow || rng.nextDouble() < prof.mistake * 0.5) ? State.HEAL : State.RETREAT;   // beginners sometimes panic-eat in melee
         }   // beginners sometimes panic-eat in melee   // create space first
-        else if (!t.noDeaggro() && now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && rng.nextDouble() > prof.aggression) || now < retreatUntil))
+        else if (!t.noDeaggro() && now >= aggroUntil && ((frac <= prof.retreatAt && prof.aggression < 0.85) || (losing && fear) || now < retreatUntil))
             next = State.RETREAT;
         else if (shoreHold && dist < 30) next = State.HOLD;
         else if (airGuard && tHigh) next = State.HOLD;
@@ -302,7 +308,22 @@ final class Combat {
         tokenHeld = false;
         int held = NPCLifePlugin.get().brains().tokensOn(target, this);
         boolean bold = prof.aggression > 0.8 && rng.nextDouble() < 0.5;
-        if (held < (int) cfg("max-attackers", 3) || bold) { tokenHeld = true; tokenUntil = now + 40 + rng.nextInt(80); }
+        if (held < cfg("max-attackers", 3) * (0.8 + rng.nextDouble() * 0.8) || bold) { tokenHeld = true; tokenUntil = now + 40 + rng.nextInt(80); }
+        else if (rng.nextDouble() < 0.12 + prof.aggression * 0.12) { tokenHeld = true; tokenUntil = now + 14 + rng.nextInt(30); }   // sees a chance and darts in
+    }
+
+    private double hang = 5, swing;             // how close it stays while others are on them; how far round it goes in
+    private long hangUntil, lineUntil, setOffAt;
+    private double line;                        // blocks to the side of the straight way there
+
+    /** Which way it goes at them. Most go more or less straight, some come round the side - and nobody sticks to it for ever. */
+    private double line(double dist) {
+        if (now >= lineUntil) {
+            lineUntil = now + 70 + rng.nextInt(180);
+            double r = rng.nextDouble(), s = rng.nextBoolean() ? 1 : -1;
+            line = s * (r < 0.55 ? rng.nextDouble() * 1.2 : r < 0.86 ? 1.5 + rng.nextDouble() * 3.5 : 6 + rng.nextDouble() * 9);
+        }
+        return line * clamp((dist - 6) / 22, 0, 1);
     }
 
     private void validateTarget() {
@@ -311,10 +332,10 @@ final class Combat {
         if (target instanceof Player pl && !isNpc(pl) && !pl.isOnline()) { dropTarget(); return; }
         String myTeam = t.team();                                                // it joined our team meanwhile (e.g. /teams join): stop fighting it
         if (myTeam != null && myTeam.equalsIgnoreCase(NPCLifePlugin.get().teams().teamOf(target))) { dropTarget(); return; }
-        if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target); }
+        if (now - visAt >= 6) { visAt = now; visible = Los.sees(me, target) || (dist(me, target) < 6 && Los.attackPoint(me, target) != null); }   // eye to eye, or enough of them in view to hit
         if (visible) { lastSeenTarget = now; lastKnown = target.getLocation().clone(); }
         if (!t.noDeaggro() && (dist(me, target) > prof.chaseLimit * 1.4 || (!visible && now - lastSeenTarget > prof.patienceTicks)) && now >= alertUntil
-                && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100 && !stayWithTeam()) giveUp();   // never drop a fight it just disengaged from
+                && state != State.HEAL && state != State.RETREAT && now - lastHurtTick > 100 && now - lastHitTick > 100 && !stayWithTeam()) giveUp();   // never drop a fight it just disengaged from
     }
 
     /**
@@ -403,6 +424,8 @@ final class Combat {
         visAt = now;
         tokenHeld = false;
         reactionUntil = now + prof.reactionTicks + rng.nextInt(6);
+        setOffAt = now + (long) (rng.nextInt(18) * prof.sharp);
+        lineUntil = 0;
     }
 
     private void beginFight() {
@@ -427,6 +450,7 @@ final class Combat {
     }
 
     void giveUp() {
+        if (target != null) log("GIVES UP on " + target.getName() + " dist=" + fmt(dist(me, target)) + " visible=" + visible + " last seen " + (now - lastSeenTarget) + " ticks ago");
         avoid = target;
         avoidUntil = now + 20 * 15;
         dropTarget();
@@ -434,6 +458,7 @@ final class Combat {
     }
 
     void dropTarget() {
+        if (target != null) log("LETS GO of " + target.getName() + (suppressed ? " (orders)" : ""));
         target = null;
         ringCount = 0;
         if (state != State.IDLE) endFight();
@@ -464,6 +489,9 @@ final class Combat {
         return new Vector((a.getX() - b.getX()) / 4.0, 0, (a.getZ() - b.getZ()) / 4.0);
     }
 
+    /** How far the target really moved in the last tick, up and down included. */
+    Vector targetStep() { return ringCount < 2 ? new Vector(0, 0, 0) : lagged(0).clone().subtract(lagged(1)); }
+
     boolean targetMovingAway() {
         if (ringCount < 20) return false;
         Vector p = me.getLocation().toVector();
@@ -484,9 +512,9 @@ final class Combat {
             Vector at;
             if (visible || lastKnown == null) {
                 double h = target.getHeight() * 0.62;
-                if (CombatUtil.inWeb(target) && dist(me, target) < 7) {             // web at their feet: aim at the part that sticks out of it
+                if (dist(me, target) < 7) {                                          // web at their feet, or half behind a block: aim at the part that's in view
                     Vector open = Los.attackPoint(me, target);
-                    if (open != null) h = open.getY() - target.getLocation().getY();
+                    if (open != null && Math.abs(open.getY() - target.getLocation().getY() - target.getHeight() * 0.6) > 0.02) h = open.getY() - target.getLocation().getY();
                 }
                 at = lagged(prof.reactionTicks + pingTicks()).clone().add(new Vector(0, h, 0));
                 if (prof.elite) at.add(targetVel().multiply(prof.reactionTicks + 1));      // apex leads the target perfectly
@@ -503,20 +531,22 @@ final class Combat {
         double hs = NPCLifePlugin.get().getConfig().getDouble("head-turn-speed", 0.7);           // < 1 = calmer heads, fewer flicks
         float max = (float) (Math.min(prof.aimSpeed, cfg("max-head-turn", 30)) * hs * (now < aimOvUntil && !ovSoft ? 1.3f : 1f));   // a bit faster when it must look where it throws
         float dy = wrap(ty - yaw), dp = tp - pitch;
-        if (Math.abs(dy) < 1.2f) dy = 0;                                         // tiny corrections aren't worth a twitch
-        if (Math.abs(dp) < 1.0f) dp = 0;
-        float desY = Math.max(-max, Math.min(max, dy * 0.3f));
-        float desP = Math.max(-max * 0.7f, Math.min(max * 0.7f, dp * 0.3f));
-        vyaw += (desY - vyaw) * 0.35f;            // eased: no sudden head flicks, no instant 180s
-        vpitch += (desP - vpitch) * 0.35f;
+        boolean flick = now < flickUntil && now < aimOvUntil && !ovSoft;           // putting the crosshair on a block: quicker, and exact
+        if (Math.abs(dy) < (flick ? 0.3f : 1.2f)) dy = 0;                        // tiny corrections aren't worth a twitch
+        if (Math.abs(dp) < (flick ? 0.3f : 1.0f)) dp = 0;
+        float k = flick ? 0.3f + 0.2f * (float) prof.skill : 0.3f, ease = flick ? 0.35f + 0.3f * (float) prof.skill : 0.35f;
+        float desY = Math.max(-max, Math.min(max, dy * k));
+        float desP = Math.max(-max * 0.7f, Math.min(max * 0.7f, dp * k));
+        vyaw += (desY - vyaw) * ease;             // eased: no sudden head flicks, no instant 180s
+        vpitch += (desP - vpitch) * ease;
         yaw = wrap(yaw + vyaw);
         pitch = (float) clamp(pitch + vpitch, -85, 85);
-        HeadUtil.apply(me, yaw, pitch, brain.navigator().isNavigating());
+        HeadUtil.apply(me, yaw, pitch, brain.navigator().isNavigating() && !brain.mount.riding());
     }
 
     // ------------------------------------------------------------------ attacking
     void chooseWeapon(double dist) {
-        if (shieldUp || util.healing() || util.throwing() || now < itemSwapUntil) return;
+        if (shieldUp || util.healing() || util.throwing() || now < itemSwapUntil || brain.mount.lancing()) return;
         PlayerInventory inv = me.getInventory();
         Weapons.Kind cur = Weapons.kind(inv.getItemInMainHand());
         boolean arrows = Gear.count(inv, Weapons::isArrow) > 0;
@@ -529,7 +559,7 @@ final class Combat {
         boolean shieldBreak = axe >= 0 && ((prof.has(0.25) && blocking(target) && !shieldDisabled(target)
                 && rng.nextDouble() < (prof.has(0.7) ? 0.97 : (0.35 + prof.skill * 0.5) * (1 - prof.mistake))));   // axe only for a RAISED shield
         Weapons.Kind want;
-        if (bow >= 0 && arrows && dist > cfg("bow-min-distance", 9) && visible && state != State.RETREAT) want = Weapons.Kind.BOW;
+        if (bow >= 0 && arrows && dist > cfg("bow-min-distance", 9) && visible && state != State.RETREAT && (!brain.mount.riding() || brain.mount.fight.archer() || (sword < 0 && axe < 0 && spear < 0))) want = Weapons.Kind.BOW;
         else if (shieldBreak || (cur == Weapons.Kind.AXE && blocking(target) && !shieldDisabled(target))) want = Weapons.Kind.AXE;
         else if (spear >= 0 && (sword < 0 || spearPref)) want = Weapons.Kind.SPEAR;
         else if (sword >= 0) want = Weapons.Kind.SWORD;
@@ -547,13 +577,22 @@ final class Combat {
     }
 
     void restoreWeaponLater(long delay) {
-        Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> {
-            if (me != null && me.isValid() && target != null) { itemSwapUntil = 0; lastSwitch = 0; chooseWeapon(dist(me, target)); }
-        }, delay);
+        Runnable back = () -> {
+            if (me == null || !me.isValid() || util.trap.busy()) return;
+            if (target != null) { itemSwapUntil = 0; lastSwitch = 0; chooseWeapon(dist(me, target)); return; }
+            Material m = me.getInventory().getItemInMainHand().getType();             // nobody to fight: the web / apple / bucket goes away, the sword comes out
+            if (util.healing() || brain.eatingNow()) return;
+            if (m == Material.COBWEB || m == Material.WATER_BUCKET || m == Material.BUCKET || m.isEdible() || m == Material.SPLASH_POTION || m == Material.POTION || m == Material.EXPERIENCE_BOTTLE
+                    || m == Material.ENDER_PEARL || m == Material.WIND_CHARGE || m == Material.GLASS_BOTTLE || (m.isBlock() && m.isSolid())) {
+                for (Weapons.Kind w : new Weapons.Kind[]{Weapons.Kind.SWORD, Weapons.Kind.AXE, Weapons.Kind.SPEAR}) { int s = Weapons.bestSlot(me.getInventory(), w); if (s >= 0) { Gear.hold(me.getInventory(), s); return; } }
+            }
+        };
+        if (!NPCLifePlugin.later(delay, back)) back.run();                           // (the server is stopping: right now)
     }
 
     private void attackTick() {
-        if (shieldUp || util.healing() || util.throwing() || util.bridging) return;      // while the shield is up it can ONLY move
+        boolean ride = brain.mount.riding();
+        if (shieldUp || util.healing() || util.throwing() || util.bridging || brain.mount.lancing()) return;      // while the shield is up it can ONLY move (and a lowered lance does its own work)
         ItemStack held = me.getInventory().getItemInMainHand();
         Weapons.Kind k = Weapons.kind(held);
         if (k == Weapons.Kind.BOW) { util.ranged(); return; }
@@ -587,11 +626,12 @@ final class Combat {
         if (critPlanFor != nextAttack) {
             critPlanFor = nextAttack;
             critPlan = prof.has(0.55) && k != Weapons.Kind.SPEAR
-                    && !me.isInWater() && !target.isInWater()                                  // no crits in water
+                    && !ride && !me.isInWater() && !target.isInWater()                         // no crits in water, or from the saddle
                     && (webbed || now < critBoostUntil || rng.nextDouble() < (prof.elite ? 1.0 : prof.has(0.75) ? 0.95 : prof.has(0.6) ? 0.6 : 0.35));
         }
-        if (now < pcritUntil && !Brain.feetOnBlock(me) && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
+        if (now < pcritUntil && !ride && !Brain.feetOnBlock(me) && k != Weapons.Kind.SPEAR && !me.isInWater()) { critPlan = true; critPlanFor = nextAttack; }   // punish crit: use their knockback
         if (now < deflectUntil) { critPlan = false; critPlanFor = nextAttack; }                 // crit deflection: answer with a sprint hit, no jump
+        if (critPlan && webbed && grounded() && Los.attackPoint(me, target, 0.8) == null) critPlan = false;   // from up in a jump the web would be in the way: hits them from the ground
         boolean ready = now >= nextAttack;
         if (critPlan && grounded() && now >= nextAttack - 7 && now < nextAttack - 2 && hopFor != nextAttack) { hopFor = nextAttack; hop(); }
         boolean early = !prof.elite && !ready && now >= nextAttack - 4 && rng.nextDouble() < (1 - prof.skill) * 0.10;     // impatient swing: weak hit
@@ -609,7 +649,6 @@ final class Combat {
             boolean falling = !Brain.feetOnBlock(me) && (me.getFallDistance() > 0f || me.getVelocity().getY() < -0.03);
             if (!falling && now < nextAttack + (prof.has(0.75) ? 6 : 10)) return;          // wait a moment for the descent
         }
-        if (!tokenHeld && prof.aggression < 0.8 && d > 2.2 && now >= aggroUntil) return;                       // wait for a turn instead of dogpiling
         if (blocking(target) && k != Weapons.Kind.AXE && inShieldArc(target) && rng.nextDouble() > 0.12) return;   // don't waste hits on a shield
         if (rolledFor != nextAttack) {                                                    // one roll per swing: mistimed?
             rolledFor = nextAttack;
@@ -734,6 +773,7 @@ final class Combat {
                 + (airborne(target) ? 0.06 : 0) + (airborne(me) ? 0.05 : 0) + (target.isInWater() ? 0.08 : 0));   // a swimmer has a smaller hitbox
         miss = Math.min(0.6, miss * cfg("miss-scale", 1.0));
         boolean eliteHit = prof.elite && d <= reach + 0.05 && Los.clearForAttack(me, target);   // apex: perfect aim - a swing in reach always connects
+        if (d > reach + 0.02) tooShort = Math.min(0.8, tooShort + 0.25); else tooShort = Math.max(0, tooShort - 0.1);
         if (!eliteHit && (prof.elite || !geometric || rng.nextDouble() < miss)) { combo = 0; log("SWING miss d=" + fmt(d) + (geometric ? " (rolled miss)" : " (aim/reach/blocked)")); return; }
         boolean crit = critPlan && !Brain.feetOnBlock(me) && me.getFallDistance() > 0f;
         if (crit) brain.setManualSprint(false);                                     // sprinting cancels a crit
@@ -742,6 +782,7 @@ final class Combat {
         log("HIT " + Weapons.kind(held) + (crit ? " CRIT" : "") + (me.isSprinting() ? " sprint" : "") + " d=" + fmt(d) + " combo=" + (combo + 1)
                 + (blocking(target) ? " (into shield)" : ""));
         lastHitTick = now;
+        util.trap.hit();                                                            // up against a wall? then a web goes in their head
         combo++;
         confidence = clamp01(confidence + 0.025);
         if (crit && prof.has(0.75)) noKbUntil = now + 8;                            // no-KB crit: keep walking into them for the follow-up
@@ -763,6 +804,7 @@ final class Combat {
         boolean has = Gear.offhandIs(me.getInventory(), Material.SHIELD) && now >= shieldDisabledUntil && !util.usingItem();
         if (shieldUp && (now >= shieldUntil || !has || fleeing())) lowerShield();
         if (!has) return;
+        if (util.trap.busy() || headCaught()) { shieldReactAt = 0; prevTargetAir = airborne(target); return; }   // hands full of webs and blocks, or they can't hit back anyway
         if (fleeing()) { shieldReactAt = 0; return; }                                 // running away: arms swinging, no shield
         if (shieldReactAt > 0 && now >= shieldReactAt) {
             shieldReactAt = 0;
@@ -787,6 +829,9 @@ final class Combat {
             }
         }
     }
+
+    /** Do they hang with their eyes in a web? Then they can't hit anybody. */
+    private boolean headCaught() { return target instanceof LivingEntity le && le.getEyeLocation().getBlock().getType() == Material.COBWEB; }
 
     /** Is the opponent eating, drinking or potting right now? */
     boolean targetHealing() {
@@ -876,6 +921,8 @@ final class Combat {
         tokenHeld = false;
         decisionUntil = 0;
         lastPathTick = -100;                                                   // a new charge: it re-decides whether to sprint-jump
+        setOffAt = n + (long) (rng.nextInt(34) * prof.sharp);
+        lineUntil = 0;
         reactionUntil = n + prof.reactionTicks + rng.nextInt(25);               // everybody reacts at their own speed
     }
 
@@ -905,7 +952,7 @@ final class Combat {
             reactionUntil = n;
             brain.setManualSprint(true);
         } else if (prof != null && prof.has(0.7) && Brain.feetOnBlock(me) && rng.nextDouble() < 0.5 + prof.skill * 0.4)       // jump reset
-            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> { if (me != null && me.isValid()) hop(); }, 1L);
+            NPCLifePlugin.later(1, () -> { if (me != null && me.isValid()) hop(); });
         if (prof != null && !deflect && damager == target && prof.has(0.75)) pcritUntil = n + 14;   // punish crit: the knockback lifts us - crit on the way down
         // most players block after taking a 2-hit combo - but not against an axe, which would just disable the shield
         boolean axeHit = damager instanceof LivingEntity dl && dl.getEquipment() != null && Weapons.kind(dl.getEquipment().getItemInMainHand()) == Weapons.Kind.AXE;
@@ -930,6 +977,26 @@ final class Combat {
         }
     }
 
+    /** Its horse was hit: that's an attack on it, too. */
+    void horseHurt(Entity by) {
+        if (me == null || prof == null || by == null || !by.isValid() || by == me || sameTeamAs(by) || !(by instanceof LivingEntity)) return;
+        long n = NPCLifePlugin.get().brains().now();
+        lastHurtTick = n;
+        String mt = t.team(), dt = NPCLifePlugin.get().teams().teamOf(by);
+        if (mt != null && dt != null && NPCLifePlugin.get().teams().areHostile(mt, dt)) NPCLifePlugin.get().brains().alertAllies(this, by);
+        if (!cfgB("revenge", true) || by == target) return;
+        revenge = by;
+        revengeUntil = n + 20 * 12;
+        if (target == null) { target = by; ringCount = 0; lastSeenTarget = n; lastKnown = by.getLocation().clone(); visible = true; visAt = n; reactionUntil = n + prof.reactionTicks; }
+    }
+
+    /** Anyone hostile that close to it? */
+    boolean foeWithin(double r) {
+        if (!(brain.body() instanceof Player p)) return false;
+        me = p;
+        return (target != null && target.isValid() && dist(me, target) < r) || nearestHostile(r) != null;
+    }
+
     void onDealt(double dmg) { confidence = clamp01(confidence + Math.min(0.08, dmg * 0.01)); }
 
     void onTotem() {
@@ -944,19 +1011,55 @@ final class Combat {
     }
 
     // ------------------------------------------------------------------ movement
+    private boolean jumpIn;
+    private long jumpInAt;
+
     private double pref() {
         if (now >= prefUntil) { prefUntil = now + 40 + rng.nextInt(80); prefNoise = (rng.nextDouble() - 0.5) * 1.4; }
-        double base = Weapons.preferredDistance(Weapons.kind(me.getInventory().getItemInMainHand()));
-        return Math.max(1.8, base + (0.5 - prof.aggression) * 0.8 + prefNoise);
+        Weapons.Kind k = Weapons.kind(me.getInventory().getItemInMainHand());
+        double d = Math.max(1.8, Weapons.preferredDistance(k) + (0.5 - prof.aggression) * 0.8 + prefNoise);
+        if (k != Weapons.Kind.SWORD && k != Weapons.Kind.AXE && k != Weapons.Kind.SPEAR) return d;
+        // never settles where it can't reach them: it hits from a jump, and somebody lower or higher is further away than it looks
+        BoundingBox bb = target.getBoundingBox();
+        double eye = me.getLocation().getY() + 1.9, up = Math.max(0, Math.max(eye - bb.getMaxY(), bb.getMinY() - eye)), r = Weapons.reach(k, cfg("reach", 3.0)) - 0.25;
+        return Math.max(1.2, Math.min(d, Math.sqrt(Math.max(1, r * r - up * up)) - 0.1 - tooShort));
+    }
+
+    private double tooShort;                    // swung and didn't reach them: goes closer next time
+    private long blockedSince = -1, flankUntil, flankNext;
+    private int flankDir;
+
+    /**
+     * Something is in the way (a pillar, the wall beside them, a web): which way round them gets it to a spot it can hit them from?
+     * -1 / 1, or 0 if there's none near.
+     */
+    private int wayRound(Location here, Location tl, double r) {
+        World w = tl.getWorld();
+        double at = Math.atan2(here.getZ() - tl.getZ(), here.getX() - tl.getX());
+        for (int i = 1; i <= 6; i++)
+            for (int s : strafeDir > 0 ? new int[]{1, -1} : new int[]{-1, 1}) {
+                double a = at - s * i * Math.toRadians(28);                       // strafing right goes round them clockwise
+                double x = tl.getX() + Math.cos(a) * r, z = tl.getZ() + Math.sin(a) * r;
+                if (!w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4)) continue;
+                for (int dy : new int[]{0, 1, -1}) {
+                    org.bukkit.block.Block f = w.getBlockAt((int) Math.floor(x), here.getBlockY() + dy, (int) Math.floor(z));
+                    if (!f.isPassable() || f.isLiquid() || !f.getRelative(0, 1, 0).isPassable() || f.getRelative(0, -1, 0).isPassable()) continue;
+                    if (Los.attackPoint(new Vector(x, f.getY() + 1.62, z), target) != null) return s;
+                    break;
+                }
+            }
+        return 0;
     }
 
     private void pathTo(Location goal0, boolean sprint, boolean spread) {
         Navigator nav = brain.navigator();
-        if ((state == State.PURSUE || state == State.ENGAGE) && brain.flight.worth(target.getLocation()) && brain.flight.flyTo(target.getLocation(), target)) return;   // elytra soldier: flies there
+        if ((state == State.PURSUE || state == State.ENGAGE) && brain.flight.after(target)) return;   // elytra soldier: flies there
         vel.zero();
+        if (now < setOffAt && !nav.isNavigating()) return;                      // nobody starts running in the very same moment as everyone else
+        if (now % 40 == 0) pathFlip *= 0.5;
         if (nav.isNavigating() && now >= hazardAt) {                          // lava, cliff or void ahead? don't walk into it - pick another line
             hazardAt = now + 5;
-            if (util.hazardAhead()) { nav.cancelNavigation(); navAt = now + 15 + rng.nextInt(10); pathFlip += 1.3; strafeDir = -strafeDir; return; }
+            if (util.hazardAhead()) { nav.cancelNavigation(); navAt = now + 15 + rng.nextInt(10); pathFlip = (rng.nextBoolean() ? 1 : -1) * (3 + rng.nextDouble() * 5); strafeDir = -strafeDir; return; }
         }
         if (now >= navAt || !nav.isNavigating()) {
             navAt = now + 8 + rng.nextInt(8);
@@ -967,10 +1070,11 @@ final class Combat {
                 Location leg = Ground.safe(goal0.getWorld(), mx, mz, me.getLocation().getBlockY(), false);
                 if (leg != null) { goal0 = leg; goal = leg; }
             }
-            if (spread && me.getLocation().distance(goal0) > 7) {               // everyone takes their own line: spread out instead of queueing up
-                double ang = NPCLifePlugin.get().brains().slotAngle(this) + prof.pathBias + pathFlip;
+            double off = spread ? line(whole) + pathFlip : 0;
+            if (Math.abs(off) > 0.8 && whole > 7) {                              // its own way there
                 boolean cave = Ground.underground(me.getLocation()) || Ground.underground(goal0);
-                Location g2 = Ground.safe(goal0.getWorld(), goal0.getX() + Math.cos(ang) * prof.spreadR, goal0.getZ() + Math.sin(ang) * prof.spreadR, goal0.getBlockY(), cave);
+                double nx = -(goal0.getZ() - me.getLocation().getZ()) / whole, nz = (goal0.getX() - me.getLocation().getX()) / whole;
+                Location g2 = Ground.safe(goal0.getWorld(), goal0.getX() + nx * off, goal0.getZ() + nz * off, goal0.getBlockY(), cave);
                 if (g2 != null) goal = g2;
             }
             if (!util.tryBridgeOrPearl(goal)) {
@@ -998,8 +1102,15 @@ final class Combat {
         lastPathTick = now;
         if (!chargeJump || !sprintWanted || shieldUp || !nav.isNavigating()) return;
         if (!me.isSprinting()) me.setSprinting(true);
-        if (now >= pursuitHopAt && grounded() && brain.sprintHop()) pursuitHopAt = now + 1;   // like holding jump: hops again on landing
+        brain.walker.hopFor(3);                                                 // like holding jump: jumps again on landing
     }
+
+    private boolean fear;
+    private long fearAt;
+
+    void turnAndFight() { aggroUntil = now + 90; retreatUntil = 0; }
+    /** They're stuck: goes right at them for a moment. */
+    void press(int ticks) { aggroUntil = Math.max(aggroUntil, now + ticks); }
 
     /** Hard aggro: punishing a heal, pressing after its own totem pop, or under a charge order. */
     boolean hardAggro() { return now < aggroUntil || now < chargeUntil; }
@@ -1013,11 +1124,15 @@ final class Combat {
         chaseDecidedAt = dist;
         boolean hard = hardAggro();
         double runDist = cfg("pursuit-run-distance", 30);
-        boolean hasPearl = prof.has(0.35) && Gear.count(me.getInventory(), Material.ENDER_PEARL) > 0;
+        boolean hasPearl = prof.has(0.35) && !wings() && Gear.count(me.getInventory(), Material.ENDER_PEARL) > 0;
         if (!hasPearl || (dist <= runDist && !hard)) chasePearl = false;
         else chasePearl = rng.nextDouble() < clamp(0.15 + prof.pearlAff * 0.25 + (hard ? 0.25 : 0) + (dist > 45 ? 0.2 : 0), 0.05, 0.85);   // conserves pearls: mostly runs
         log("CHASE dist=" + fmt(dist) + (hard ? " hard-aggro" : "") + " -> " + (chasePearl ? "pearl once" : "run (sprint-jump)"));
     }
+
+    /** An elytra soldier in the open: the elytra does what others use pearls for. (Under a roof it can't, so there it still may pearl.) */
+    boolean wings() { return me != null && wings(me); }
+    boolean wings(Entity body) { return t.flyer() && !brain.mount.has() && !brain.flight.covered() && !ElytraFlight.roofed(body.getLocation()) && NPCLifePlugin.get().getConfig().getBoolean("elytra.instead-of-pearls", true); }
 
     /** May it throw the one chase pearl right now? */
     boolean chasePearlReady(double dist) {
@@ -1034,24 +1149,38 @@ final class Combat {
         revenge = v;                                                            // keeps this target even if its team isn't marked hostile
         revengeUntil = n + 20 * 90;
         alertTarget(v);
+        brain.flight.bigTakeOff();
         brain.flight.callDown(v, true);                                         // already in the air: goes for them from there
         alertUntil = n + 20 * 90;
         chargeJump = rng.nextDouble() < 0.7 + prof.aggression * 0.2;
+        setOffAt = n + (long) (rng.nextInt(26) * prof.sharp);
+        lineUntil = 0;
         chargeUntil = n + 20 * 30;                                              // a charge order counts as hard aggro
         lastPathTick = n;
     }
 
     private void move() {
+        if (brain.mount.riding()) { faceAwaySince = -1; brain.mount.fight.move(this); return; }   // on horseback
         if (util.bridging) { util.bridgeTick(); return; }
         Navigator nav = brain.navigator();
         Location here = me.getLocation(), tl = target.getLocation();
         Vector toT = new Vector(tl.getX() - here.getX(), 0, tl.getZ() - here.getZ());
         double dist = toT.length();
         if (dist < 0.05) return;
-        boolean far = dist > 8 || !visible;
+        if (state == State.ENGAGE || state == State.PURSUE) {                     // a pillar, a web, the edge of their hole in between? goes round them to where it can get at them
+            boolean blocked = dist < 4.5 && Math.abs(tl.getY() - here.getY()) < 3 && Los.attackPoint(me, target) == null;
+            if (!blocked) { blockedSince = -1; flankUntil = Math.min(flankUntil, now + 4); }
+            else if (blockedSince < 0) blockedSince = now;
+            if (blocked && now - blockedSince >= 6 && now >= flankUntil && now >= flankNext) {
+                flankDir = wayRound(here, tl, clamp(dist, 1.7, 2.6));
+                flankUntil = now + (flankDir == 0 ? 0 : 40);
+                flankNext = now + 8;
+            }
+        }
+        boolean far = dist > 8 || (!visible && now >= flankUntil);
         boolean guard = airGuard && state == State.HOLD;
         String mode = cfgS("move-mode", "hybrid");
-        if (!guard && (state == State.PURSUE || (state == State.ENGAGE && far))) {
+        if (!guard && ((state == State.PURSUE && now >= flankUntil) || (state == State.ENGAGE && far))) {
             pathTo(visible || lastKnown == null ? tl : lastKnown, dist > 10 || (state == State.PURSUE && dist > 4), true);
             return;
         }
@@ -1070,14 +1199,16 @@ final class Combat {
             if (now >= strafeUntil) { strafeUntil = now + 15 + rng.nextInt(40); if (rng.nextBoolean()) strafeDir = -strafeDir; }
             return;
         }
-        if (nav.isNavigating()) nav.cancelNavigation();
+        if (nav.isNavigating()) { nav.cancelNavigation(); Vector cur = me.getVelocity(); vel.setX(cur.getX()); vel.setZ(cur.getZ()); }   // keeps its speed from running up
 
         Vector dir = toT.clone().multiply(1.0 / dist);
         Vector right = new Vector(-dir.getZ(), 0, dir.getX());
         double fwd = 0, side = 0;
         boolean sprint = false;
         if (now >= strafeUntil) {                                           // new strafe segment: varied, never a fixed loop
-            strafeUntil = now + 8 + rng.nextInt(36);
+            strafeUntil = now + (long) ((8 + rng.nextInt(36)) * prof.tempo);
+            swing = rng.nextGaussian() * 16;
+            jumpIn = prof.has(0.35) && rng.nextDouble() < prof.rush * 0.5;
             if (rng.nextDouble() < 0.55) strafeDir = -strafeDir;
             strafeStrength = 0.55 + rng.nextDouble() * 0.45;
             if (rng.nextDouble() < 0.10 + (1 - prof.skill) * 0.12) pauseUntil = now + 3 + rng.nextInt(9);   // hesitation
@@ -1107,25 +1238,38 @@ final class Combat {
                     if (dist > pref + 0.55) {
                         fwd = 1;
                         sprint = dist > pref + (prof.has(0.75) ? 0.8 : 2.2);              // high tiers sprint straight back in to re-hit (combos)
-                        if (dist > pref + 1.5) {                              // approach from our own angle so teammates spread out
-                            double ang = NPCLifePlugin.get().brains().slotAngle(this);
-                            Vector goal = new Vector(tl.getX() + Math.cos(ang) * pref, 0, tl.getZ() + Math.sin(ang) * pref);
-                            Vector toGoal = goal.subtract(new Vector(here.getX(), 0, here.getZ()));
-                            if (toGoal.lengthSquared() > 0.01) forwardDir = dir.clone().multiply(0.2).add(toGoal.normalize().multiply(0.8)).normalize();
-                        }
+                        if (dist > pref + 1.5) forwardDir = dir.clone().rotateAroundY(Math.toRadians(swing));   // goes in at a bit of an angle, a different one every time
                     } else if (dist < pref - 0.55) { fwd = 0; side = strafeDir; }      // too close: strafe out of it, never walk backwards
                     else fwd = ready && prof.skill > 0.35 ? 0.35 : 0;
                     if (now < noKbUntil || now < aggroUntil) {   // no-KB crit / aggro: keep walking into them
                         if (dist > 1.4) fwd = 1;
                         if (now < aggroUntil && dist > pref + 0.8) sprint = true;
                     }
-                } else {                                                      // waiting for a turn: circle at a distance
-                    double ring = 8.5 + (brain.npc().getId() % 7) * 1.1;
-                    if (dist > ring + 1.0) { fwd = 0.9; sprint = dist > ring + 3; }
-                    else if (dist < ring - 0.8) { fwd = 0; side = strafeDir; }
+                } else {                                                      // others are on them already: stays close, looking for an opening
+                    if (now >= hangUntil) { hangUntil = now + 24 + rng.nextInt(70); hang = 3.3 + Math.pow(rng.nextDouble(), 1.6) * 4.5; }
+                    if (dist > hang + 0.8) { fwd = 0.9; sprint = dist > hang + 2.5; }
+                    else if (dist < hang - 0.8) { fwd = 0; side = strafeDir; }
                 }
                 if (dist < 1.6) side = strafeDir;
+                if (now < flankUntil) {                                           // on its way round them
+                    side = flankDir;
+                    fwd = clamp((dist - 2.3) * 0.8, -0.4, 0.7);
+                    sprint = false;
+                } else if (CombatUtil.inWeb(target) && dist < 5) {                      // caught: they aren't going anywhere. Close enough to hit what sticks out of the web, far enough to see it under it
+                    double keep = 2.0 + prefNoise * 0.25;
+                    fwd = dist > keep + 0.35 ? 1 : dist < Math.min(1.7, keep) ? -0.5 : 0;
+                    side = strafeDir * (dist < 1.4 ? 0.7 : 0.3 * strafeStrength);
+                    sprint = false;
+                }
             }
+        }
+        if (util.trap.still()) {                                                    // busy placing: keeps its feet still, or walks to where it can see the next spot
+            Vector to = util.trap.spot();
+            if (to != null) to = to.subtract(here.toVector()).setY(0);
+            boolean go = to != null && to.length() > 0.35;
+            fwd = go ? to.clone().normalize().dot(dir) : dist > 3.3 ? 0.7 : 0;
+            side = go ? to.normalize().dot(right) : 0;
+            sprint = false; faceAway = false;
         }
         if (shieldUp) side *= 0.5;
         if (now < wtapUntil) sprint = false;
@@ -1139,9 +1283,9 @@ final class Combat {
 
         Vector wish = forwardDir.clone().multiply(fwd).add(right.clone().multiply(side));
         if (wish.lengthSquared() > 1) wish.normalize();
-        for (Entity a : util.nearbyAllies(4.5)) {                              // never stand inside a teammate
+        for (Entity a : util.nearbyAllies(0.7)) {                              // shoulder to shoulder is fine, only not inside each other
             Vector away = here.toVector().subtract(a.getLocation().toVector()).setY(0);
-            if (away.lengthSquared() > 0.0004) wish.add(away.normalize().multiply(1.1));
+            if (away.lengthSquared() > 0.0004) wish.add(away.normalize().multiply(0.4));
         }
         wish = util.safeMove(wish);
 
@@ -1157,8 +1301,18 @@ final class Combat {
         long kb = (long) (8 - 3 * prof.skill);
         if (now - lastHurtTick < kb) return;                                    // let knockback play out, don't cancel it
         Vector v = me.getVelocity();
-        if (grounded()) { v.setX(vel.getX()); v.setZ(vel.getZ()); }
-        else { v.setX(v.getX() + (vel.getX() - v.getX()) * 0.06); v.setZ(v.getZ() + (vel.getZ() - v.getZ()) * 0.06); }
+        if (grounded()) {
+            v.setX(vel.getX()); v.setZ(vel.getZ());
+            if (jumpIn && sprint && !shieldUp && dist > 4.2 && fwd > 0.8 && now >= jumpInAt && !util.healing()) {   // some jump at them, some just run in
+                jumpInAt = now + 11;
+                brain.launched(8);
+                v.setY(0.42);
+                v.add(forwardDir.clone().multiply(0.2));
+            }
+        } else if (wish.lengthSquared() > 0.01) {                               // steers in mid-air as much as a player can, no more and no less
+            Vector push = wish.clone().multiply((me.isSprinting() ? 0.0255 : 0.0196) / Math.max(1, wish.length()));
+            v.setX(v.getX() + push.getX()); v.setZ(v.getZ() + push.getZ());
+        }
         me.setVelocity(v);
         if (now >= moveCheckAt) {                                               // self-check: does direct movement actually move this NPC?
             Vector cur = here.toVector();

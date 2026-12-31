@@ -50,6 +50,46 @@ final class Ground {
         return null;
     }
 
+    /** The same height as before, there or right beside it (a tree may stand on the very spot): ground at most {@code dy} higher or lower. Null = none. */
+    static Location around(World w, double x, double z, double y, double dy) {
+        for (double r = 0; r <= 3; r += 1.5)
+            for (int i = 0, n = r == 0 ? 1 : 6; i < n; i++) {
+                double a = Math.PI * 2 * i / n + r;
+                Location l = standable(w, x + Math.cos(a) * r, z + Math.sin(a) * r, (int) Math.floor(y));
+                if (l != null && Math.abs(l.getY() - y) <= dy) return l;
+            }
+        return null;
+    }
+
+    /** The height of the land there: no treetops, no trunks. NaN = water, lava, the void, or not loaded. */
+    static double land(World w, double x, double z) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return Double.NaN;
+        int y = w.getHighestBlockYAt(bx, bz, org.bukkit.HeightMap.MOTION_BLOCKING_NO_LEAVES);
+        Block b = w.getBlockAt(bx, y, bz);
+        for (int i = 0; i < 24 && (org.bukkit.Tag.LOGS.isTagged(b.getType()) || org.bukkit.Tag.LEAVES.isTagged(b.getType()) || b.isPassable()) && !b.isLiquid(); i++) b = b.getRelative(0, -1, 0);
+        return b.isLiquid() || b.isPassable() ? Double.NaN : b.getY() + 1;
+    }
+
+    /** Where someone stands out in the open there, however high or low that is. Null = nowhere (water, a treetop with nothing under it, a roofed world). */
+    static Location surface(World w, double x, double z) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (w.hasCeiling() || !w.isChunkLoaded(bx >> 4, bz >> 4)) return null;
+        return standable(w, x, z, w.getHighestBlockYAt(bx, bz, org.bukkit.HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1);
+    }
+
+    /** Open water at about that height (nothing to stand on)? */
+    static boolean wet(World w, double x, double z, int y0) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+        if (!w.isChunkLoaded(bx >> 4, bz >> 4)) return false;
+        for (int y = y0 + 3; y >= y0 - 5; y--) {
+            Block b = w.getBlockAt(bx, y, bz);
+            if (b.getType() == Material.WATER) return true;
+            if (!b.isPassable()) return false;
+        }
+        return false;
+    }
+
     static boolean underground(Location l) {
         return l.getBlockY() < l.getWorld().getHighestBlockYAt(l) - 5;
     }

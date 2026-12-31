@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.29.jar
+    mvn package            # -> target/NPCLife-0.9.30.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.29.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.30.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,22 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.9.30
+- **Line-up and attack.** `/npcx army lineup [here|<x y z>] [size=] [width=] [rows=] [spacing=2] [gap=2.5] [face=front|me|<enemy>] [team=|army=|all]`: the soldiers stand in ranks behind you, looking where you look (you lead them), and hold. `face=me`: in front of you, looking at you. Change it while they stand there: `/npcx army lineup width 20`, `size 60`, `rows 3`, `spacing 2.5`, `gap 3`, `face red`; `lineup info`, `lineup stop`. Someone attacked in line defends himself and falls in again.
+- `/npcx army attack [<enemy team|army|player>|me] [team=|army=|all]`: the ranks charge one after the other, everyone at the enemy opposite him. The same command sends the vultures down.
+- **Vultures.** `/npcx army vultures <enemy> [radius=18] [height=25] [team=]`: elytra soldiers circle over a group (and follow it) without attacking, until `/npcx army attack` - then most dive straight down, some pull up first or swing wide. `vultures stop` calls them back.
+- **Elytra instead of pearls.** Elytra soldiers catch up with an enemy in the air, not with pearls (`elytra.instead-of-pearls`, `fight-distance`, `fight-cooldown-seconds`). While flying their heads follow the enemy, a little late and never perfectly. Everyone flies differently: height, line, bends, when they rocket, how they come down.
+- Every elytra has Mending, Unbreaking III and Curse of Vanishing. A soldier whose account has a cape wears it on the elytra as well.
+- **Horses.** `/npcx army spawn 50 red horse=yes` (or `horse=50%`, `horse=20`) and `/npcx army horse on|off [share=50%|count=20]`, `horse set`, `horse mount|dismount`, `horse info`, with `armor=none..netherite saddle=yes|no color= markings= kind=horse|skeleton|zombie|donkey|mule|camel speed= jump= health=`. Riders march, line up, follow, surround, retreat, wander and fight from the saddle (sword, or a spear at a gallop), jump fences, swim, go round what they can't pass, and get off where a horse can't go. Kept in saved armies and after restarts. Defaults: the `horse:` section in config.yml.
+- **Head webs.** Hit against a wall, you get a cobweb where your head is about to be. The NPC has to look at the block it clicks, and places nothing it isn't really looking at. **Death chamber:** skilled NPCs then put blocks round the web, so you hang there and can only be hit. **Torture chamber:** someone in a one-block hole gets a lid. Settings: `combat.headweb*`, `combat.chamber*`. Blocks and webs disappear again.
+- **Sprint-jumping** is now what the game does with a real player, tick for tick: same height, length, speed and rhythm. Walking and sprinting, too.
+- Soldiers no longer keep a set distance from each other: they crowd in, come round the side, dart in. More of what they do is random (paths, pace, timing).
+- Marches plan their way over the land: round pits, cliffs and lakes, across rivers; whoever gets stuck looks for a way round before he's teleported. Soldiers swim across water that is in the way, walk round trees, pillars and webs in a fight, and jump down from a roof or a treetop they'd be stuck on.
+- `/npcx team hostile <a> <b> on|off` (true/false still work). `me` works as a player's name in surround, attack, vultures, charge and fly. Sent at a team that isn't an enemy, you're told so (each soldier then only fights the one he was sent at).
+- Lava: nobody is pushed or digs himself off a ledge into it any more, and whoever falls in swims to the nearest edge or pearls out.
+- Fixed: an elytra soldier knocked off a tower didn't fly back up if his skin had loaded in between, or if he came down under a roof.
+- Fixed: an error in the console when the server stopped in the middle of a fight.
 
 ## New in 0.9.29
 - **Soldier types.** `/npcx army spawn 100 red type=elytra` (or a mix: `type=elytra:40,normal:60`), and `/npcx army type <type> [team=|army=|all]` for soldiers you already have. `army-default-type` in config.yml sets what you get without `type=`. Types are kept in saved armies and after restarts.

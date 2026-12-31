@@ -45,7 +45,7 @@ combat:
   view-distance: 150         # how far NPCs can see (and keep tracking) enemies
   pot-range: 120             # potions are only used in combat or when an enemy is within this distance
   reach: 3.0                 # melee reach in blocks (spears get +1)
-  max-attackers: 3           # how many teammates may melee one target at the same time (others circle and wait their turn)
+  max-attackers: 3           # roughly how many teammates are on one enemy at once; the others stay close, come round the side and dart in when they see a chance
   miss-scale: 1.0            # 0 = nobody ever misses, 2 = twice as many misses
   shield-airborne-chance: 0.8   # chance to raise a shield when the opponent jumps / is launched (skill and style adjust it)
   clutch-chance: 0.8         # chance to attempt a water-bucket clutch on a dangerous fall (skill adjusts it)
@@ -68,6 +68,13 @@ combat:
   web-cooldown-max: 9
   web-exchange-chance: 0.18   # chance to web you in a close exchange (other situations - chasing, healing, escaping - are higher)
   web-drops-string: true      # a web an NPC breaks (sword or water) drops 1 string
+  headweb: true               # you're being hit against a wall: a cobweb where your head is about to be ("third block up"). The NPC really looks at the block it clicks
+  headweb-chance: 0.6         # how often it tries when it could (its skill counts as well; web-frequency too)
+  headweb-min-skill: 0.3      # only NPCs with at least this skill (0-1)
+  chamber: true               # death chamber: blocks round someone who hangs in a head web, so he can only be hit. Torture chamber: a lid over someone in a hole
+  chamber-min-skill: 0.7      # (they need solid blocks in their kit - the hardest ones are used first, obsidian is best)
+  chamber-chance: 0.6
+  chamber-seconds: 45         # those blocks disappear after this long
   retotem-min: 0.6            # seconds after a totem pops before an NPC starts putting the next one in its offhand (random min-max)
   retotem-max: 1.4
   retotem-low-skill-extra: 1.0   # up to this many extra seconds for unskilled NPCs
@@ -122,13 +129,43 @@ elytra:
   min-height-difference: 8    # ... and to anything closer that is this much higher or lower (a tower, a cliff). 0 = off
   height: 22                  # about how high above the ground (or treetops) they fly - a bit different for everyone
   speed: 1.45                 # speed on a rocket, blocks per tick (1.45 = 29 blocks a second); following someone who flies, they match their speed
-  cooldown-seconds: 5         # in a fight: time on the ground before the same soldier takes off after an enemy again
+  instead-of-pearls: true     # elytra soldiers catch up with an enemy on the elytra and never throw pearls to chase
+  fight-distance: 14          # in a fight: an enemy at least this many blocks away is caught up with in the air
+  fight-cooldown-seconds: 2.5 # ... and this long on the ground (about) before the same soldier takes off again
   takeoff-spread-seconds: 1.5 # a crowd takes off spread over this long
   max-air-seconds: 120        # comes down after this long (not when circling or following someone who flies)
   patrol-attack-range: 60     # soldiers circling overhead go down on an enemy they see within this distance
   wander-flight-chance: 0.1   # wandering: chance that a walk becomes a lap in the air
   endless-rockets: true       # false = they only have the 64 rockets they start with
   particles: true             # rocket sparks that can be seen from far away
+
+# ---- line-up (/npcx army lineup) and the attack (/npcx army attack) ----
+# Change these for one line-up in game: /npcx army lineup width 20, size 60, rows 3, spacing 2.5, gap 3
+lineup:
+  width: 0                   # soldiers side by side (0 = by itself, about twice as wide as deep)
+  spacing: 2                 # blocks between two soldiers side by side (horses get a bit more)
+  gap: 2.5                   # blocks between the ranks
+  distance: 4                # how far from you the front rank stands: behind you, so you lead them (with face=me: in front of you, looking at you)
+  defend: true               # someone who is attacked while standing in line defends himself, then falls in again
+  wave-seconds: 0.6          # the attack goes rank by rank, this long apart
+
+# ---- vultures (/npcx army vultures <enemy>): elytra soldiers circle over an enemy until /npcx army attack ----
+vultures:
+  radius: 18                 # how wide they circle (radius= overrides)
+  height: 25                 # about how high above the enemy (height= overrides)
+  dive-seconds: 2.5          # when the order comes they go down one after the other within this long
+
+# ---- horses (/npcx army horse, or army spawn ... horse=yes) - what a horse is like when you don't say ----
+horse:
+  kind: horse                # horse skeleton zombie donkey mule camel
+  armor: none                # none leather copper iron gold diamond netherite
+  saddle: true
+  color: random              # random white creamy chestnut brown black gray dark_brown
+  markings: random           # random none white whitefield white_dots black_dots
+  speed: 10                  # blocks per second at a gallop (vanilla horses: 5 to 14)
+  jump: 2.2                  # blocks high (vanilla: 1.1 to 5.3)
+  health: 30                 # vanilla: 15 to 30
+  riderless-seconds: 30      # the horse of a killed soldier stands around this long, then it's gone
 
 pickup-items: true           # NPCs pick up items they walk over, as long as they still fit in the inventory
 water-escape: true           # in a river / lake / pool of 4x4+, getting out of the water comes first

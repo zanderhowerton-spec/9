@@ -30,6 +30,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private SpeechManager speech;
     private SurroundManager surround;
     private RetreatManager retreat;
+    private LineupManager lineup;
+    private VultureManager vultures;
+    private MountManager mounts;
     private DataSafety safety;
     private int leftCount;
     private SequenceRecorder recorder;
@@ -46,6 +49,18 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     SpeechManager speech() { return speech; }
     SurroundManager surround() { return surround; }
     RetreatManager retreat() { return retreat; }
+    LineupManager lineup() { return lineup; }
+    VultureManager vultures() { return vultures; }
+    MountManager mounts() { return mounts; }
+
+    /** One job per soldier: takes them out of whatever march, ring, retreat, line-up or flock they're in (except the one that asks). */
+    void release(java.util.List<LifeTrait> ts, Object but) {
+        if (but != surround) surround.release(ts);
+        if (but != march) march.release(ts);
+        if (but != retreat) retreat.release(ts);
+        if (but != lineup) lineup.release(ts);
+        if (but != vultures) vultures.release(ts);
+    }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
 
@@ -81,6 +96,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         speech = new SpeechManager(this);
         surround = new SurroundManager(this);
         retreat = new RetreatManager(this);
+        lineup = new LineupManager(this);
+        vultures = new VultureManager(this);
+        mounts = new MountManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
         recorder = new SequenceRecorder(this);
@@ -91,6 +109,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         safety.start();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new CombatListener(), this);
+        getServer().getPluginManager().registerEvents(mounts, this);
+        mounts.start();
 
         LifeCommand cmd = new LifeCommand(this);
         PluginCommand pc = getCommand("npclife");
@@ -105,17 +125,31 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
-        if (brains != null) brains.setFlyersDown();                             // before anything is saved: nobody is saved in mid-air
-        if (safety != null) safety.stop();                                      // last copy of everyone's data + Citizens save
-        CombatLog.stopAll();
-        if (surround != null) surround.stopAll();
-        if (retreat != null) retreat.stopAll();
-        if (names != null) names.stop();
-        if (march != null) march.stopAll();
-        if (speech != null) speech.stop(null);
-        if (recorder != null) recorder.stop();
-        if (brains != null) brains.stop();
+        end(() -> { if (brains != null) brains.setFlyersDown(); });             // before anything is saved: nobody is saved in mid-air
+        end(() -> { if (safety != null) safety.stop(); });                      // last copy of everyone's data + Citizens save
+        end(CombatLog::stopAll);
+        end(() -> { if (surround != null) surround.stopAll(); });
+        end(() -> { if (retreat != null) retreat.stopAll(); });
+        end(() -> { if (lineup != null) lineup.stopAll(); });
+        end(() -> { if (vultures != null) vultures.stopAll(); });
+        end(() -> { if (mounts != null) mounts.stop(); });
+        end(() -> { if (names != null) names.stop(); });
+        end(() -> { if (march != null) march.stopAll(); });
+        end(() -> { if (speech != null) speech.stop(null); });
+        end(() -> { if (recorder != null) recorder.stop(); });
+        end(() -> { if (brains != null) brains.stop(); });
         // the trait stays registered: Citizens saves its NPCs after NPCLife stops, and must still save their NPCLife data
+    }
+
+    /** One step of shutting down: if it goes wrong, the others are still done. */
+    private void end(Runnable step) { try { step.run(); } catch (Throwable ex) { getLogger().log(java.util.logging.Level.WARNING, "Shutting down", ex); } }
+
+    /** Runs something in so many ticks. While the server is stopping nothing can wait any more: false = it won't happen. */
+    static boolean later(long ticks, Runnable r) {
+        NPCLifePlugin pl = get();
+        if (pl == null || !pl.isEnabled()) return false;
+        pl.getServer().getScheduler().runTaskLater(pl, r, Math.max(1, ticks));
+        return true;
     }
 
     void reload() {
@@ -166,6 +200,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
                     PlayerInventory inv = p.getInventory();
                     for (ItemStack it : inv.getContents()) if (it != null && !it.getType().isAir()) e.getDrops().add(it.clone());
                 }
+                e.getDrops().removeIf(it -> it != null && it.containsEnchantment(org.bukkit.enchantments.Enchantment.VANISHING_CURSE));   // vanishes, as the curse says
             } else {
                 e.getDrops().clear();
                 e.setDroppedExp(0);

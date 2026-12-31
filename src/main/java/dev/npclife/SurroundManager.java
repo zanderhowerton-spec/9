@@ -39,6 +39,9 @@ final class SurroundManager {
         final Map<Integer, Slot> slots = new HashMap<>();
         final Map<Integer, Long> retargetAt = new HashMap<>();
         final Map<Integer, Boolean> jumpy = new HashMap<>();
+        final Map<Integer, Long> setOff = new HashMap<>();                       // everyone reacts in his own time
+        Location was;                                                            // where its middle was a moment ago
+        boolean going;                                                           // the leader is on the move
         final UUID starter;
         final boolean follow;                 // follow: the ring moves with the leader. surround: it stays where it was formed
         final Location anchor;                // surround: the middle of the ring (the leader can walk out - nobody stops them)
@@ -74,9 +77,7 @@ final class SurroundManager {
         for (LifeTrait t : soldiers)
             if (t.getNPC().isSpawned() && t.getNPC().getEntity() != leader && t.getNPC().getEntity().getWorld() == leader.getWorld()) members.add(t);
         if (members.isEmpty()) return 0;
-        release(members);                                                        // one job at a time: leave any other ring / march / retreat
-        plugin.march().release(members);
-        plugin.retreat().release(members);
+        plugin.release(members, null);                                           // one job at a time: leave any other ring / march / retreat / line-up
         Ring r = new Ring(leader, members, s instanceof Player p ? p.getUniqueId() : null, follow, size);
         r.nextEatAt = plugin.brains().now() + 60 + rng.nextInt(120);
         for (LifeTrait t : members) {
@@ -85,6 +86,7 @@ final class SurroundManager {
             b.eatManaged = true;                                                 // the ring lets them eat one at a time
             b.scriptBegin();
             r.jumpy.put(t.getNPC().getId(), rng.nextDouble() < 0.85);            // most sprint-jump to their spot
+            r.setOff.put(t.getNPC().getId(), plugin.brains().now() + rng.nextInt(28));
         }
         assign(r);
         rings.add(r);
@@ -153,12 +155,14 @@ final class SurroundManager {
         List<Slot> slots = new ArrayList<>();
         double m = mess(r);
         double gap = Math.max(0.8, cfg(r, "spacing", 1.7)) * (1 + (rng.nextDouble() - 0.5) * 0.3 * m);   // blocks between neighbours on a ring
-        double minR = cfg(r, "min-radius", r.follow ? 2.5 : 3.5), maxR = Math.max(minR, cfg(r, "max-radius", r.follow ? 7.0 : 10.0));
+        boolean horses = in.stream().anyMatch(t -> t.brain().mount.has());
+        if (horses) gap = Math.max(gap, 2.3);                                    // a horse needs more room than a man
+        double minR = cfg(r, "min-radius", r.follow ? 2.5 : 3.5) + (horses ? 1.5 : 0), maxR = Math.max(minR, cfg(r, "max-radius", r.follow ? 7.0 : 10.0));
         double fixed = r.size > 0 ? r.size : cfg(r, "radius", 0);
         double radius = fixed > 0 ? fixed + (rng.nextDouble() - 0.5) * 1.6 * m
                 : Math.max(minR, Math.min(maxR, n * gap / (2 * Math.PI))) + rng.nextDouble() * 2.4 * m;   // sized to fit them shoulder to shoulder
         double floorR = Math.max(1.5, Math.min(radius - 0.3, cfg(r, "min-distance", r.follow ? 2.0 : 3.0)));
-        double ringGap = cfg(r, "ring-gap", 2.0);
+        double ringGap = Math.max(cfg(r, "ring-gap", 2.0), horses ? 3.2 : 0);
         int left = n;
         while (left > 0) {
             int cap = Math.max(3, (int) (2 * Math.PI * radius / gap));
@@ -250,6 +254,9 @@ final class SurroundManager {
                 r.driftAt = now + 160 + rng.nextInt(240);
             }
             eatTurns(r, in, now);
+            Location mid = r.center();
+            r.going = r.follow && r.was != null && r.was.getWorld() == mid.getWorld() && Math.hypot(mid.getX() - r.was.getX(), mid.getZ() - r.was.getZ()) > 0.3;
+            r.was = mid.clone();
             for (LifeTrait t : in) drive(r, t, now);
         }
         if (rings.isEmpty() && task != null) { task.cancel(); task = null; }
@@ -283,10 +290,16 @@ final class SurroundManager {
         double fromLeader = Math.hypot(here.getX() - c.getX(), here.getZ() - c.getZ());
         Navigator nav = b.navigator();
         double tol = 0.6 + 1.4 * mess(r);                                        // how close to its spot counts as "in place"
-        if (d < tol && fromLeader >= r.floorR - 0.6) {                            // in place: stop and watch the leader
+        boolean ride = b.mount.riding();
+        if (now < r.setOff.getOrDefault(t.getNPC().getId(), 0L)) return;
+        if (!r.going && d < (ride ? 2.2 : tol) && fromLeader >= r.floorR - 0.6) {     // in place: stop and watch the leader
             if (nav.isNavigating()) nav.cancelNavigation();
             b.setManualSprint(false);
             b.setTravelJump(false);
+            if (ride) {                                                          // turns its horse towards the leader, not all of them exactly
+                Location at = Ground.standable(w, tx, tz, c.getBlockY());
+                if (at != null) b.mount.park(new Location(w, tx, at.getY(), tz), (float) Mount.yawOf(c.getX() - tx, c.getZ() - tz) + (t.getNPC().getId() * 37 % 41 - 20));
+            }
             if (now >= r.retargetAt.getOrDefault(t.getNPC().getId(), 0L)) {
                 r.retargetAt.put(t.getNPC().getId(), now + 200 + rng.nextInt(200));   // keeps watching - doesn't keep re-aiming its head
                 if (r.leader.getWorld() == here.getWorld() && r.leader.getLocation().distance(here) < 40) b.manualLookEntity(r.leader);
@@ -294,13 +307,15 @@ final class SurroundManager {
             }
             return;
         }
-        if (now < r.retargetAt.getOrDefault(t.getNPC().getId(), 0L) && nav.isNavigating()) return;
+        boolean along = r.going && d < 14;                                       // the leader walks: goes along with him, at his pace
+        if (!along && now < r.retargetAt.getOrDefault(t.getNPC().getId(), 0L) && nav.isNavigating()) return;
         r.retargetAt.put(t.getNPC().getId(), now + 10 + rng.nextInt(10));
         Location goal = Ground.standable(w, tx, tz, c.getBlockY());
         if (goal == null) goal = Ground.standable(w, tx + (rng.nextDouble() - 0.5) * 3, tz + (rng.nextDouble() - 0.5) * 3, c.getBlockY());
         if (goal == null && r.follow && !w.hasCeiling() && w.isChunkLoaded((int) Math.floor(tx) >> 4, (int) Math.floor(tz) >> 4))   // the leader is up in the air: keeps up on the ground below
             goal = Ground.standable(w, tx, tz, w.getHighestBlockYAt((int) Math.floor(tx), (int) Math.floor(tz)) + 1);
         if (goal == null) return;
+        if (along) { goal.setX(tx); goal.setZ(tz); }
         boolean far = d > 8;
         nav.getLocalParameters().speedModifier(far ? 1.3f : 1.0f);
         nav.getLocalParameters().distanceMargin(Math.min(0.8, tol * 0.6));

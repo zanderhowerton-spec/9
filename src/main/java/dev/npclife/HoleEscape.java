@@ -141,7 +141,7 @@ final class HoleEscape {
         stairFails = 0;
         boolean build = !failed.contains(Mode.BUILD) && blockSlot(inv) >= 0 && free(here.getWorld(), here.getBlockX(), here.getBlockY() + 2, here.getBlockZ());
         boolean dig = !failed.contains(Mode.DIG) && digDir(p) != null;
-        boolean wind = !failed.contains(Mode.WIND) && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0 && p.getCooldown(Material.WIND_CHARGE) <= 0
+        boolean wind = !failed.contains(Mode.WIND) && !lavaThere(here, dir) && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0 && p.getCooldown(Material.WIND_CHARGE) <= 0
                 && free(here.getWorld(), here.getBlockX(), here.getBlockY() + 2, here.getBlockZ());
         boolean pearl = !failed.contains(Mode.PEARL) && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && p.getCooldown(Material.ENDER_PEARL) <= 0;
         List<Mode> pick = new ArrayList<>();
@@ -284,10 +284,52 @@ final class HoleEscape {
         for (int[] c : order) {
             if (!diggable(p, w.getBlockAt(x, y + 2, z))) continue;
             if (!diggable(p, w.getBlockAt(x + c[0], y + 1, z + c[1])) || !diggable(p, w.getBlockAt(x + c[0], y + 2, z + c[1]))) continue;
+            if (!footing(w, x + c[0], y, z + c[1])) continue;                       // a sheer drop, or lava down there
             return new Vector(c[0], 0, c[1]);
         }
         return null;
     }
+
+    /** Something to step onto there: a stair, or a floor a few blocks down that isn't lava. */
+    private static boolean footing(World w, int x, int y, int z) {
+        for (int i = 0; i <= 4; i++) {
+            Block f = w.getBlockAt(x, y - i, z);
+            if (f.getType() == Material.LAVA || f.getType() == Material.MAGMA_BLOCK) return false;
+            if (!f.isPassable() || f.isLiquid()) return true;
+        }
+        return false;
+    }
+
+    /** Lava anywhere along the next few blocks that way? */
+    private static boolean lavaThere(Location l, Vector d) {
+        World w = l.getWorld();
+        for (double s = 1; s <= 8; s += 1) {
+            int x = (int) Math.floor(l.getX() + d.getX() * s), z = (int) Math.floor(l.getZ() + d.getZ() * s);
+            if (!w.isChunkLoaded(x >> 4, z >> 4)) return true;
+            for (int y = l.getBlockY() + 2; y > l.getBlockY() - 12; y--) {
+                Block f = w.getBlockAt(x, y, z);
+                if (f.getType() == Material.LAVA) return true;
+                if (!f.isPassable() || f.isLiquid()) break;
+            }
+        }
+        return false;
+    }
+
+    /** It's swimming in lava with no way out nearby: a pearl gets it out, if it has one. False = no pearl, or nowhere to throw it. */
+    boolean lavaPearl(Player p, long now, Location goal) {
+        if (mode != Mode.NONE || now < lavaAt || Gear.findSlot(p.getInventory(), Material.ENDER_PEARL) < 0 || p.getCooldown(Material.ENDER_PEARL) > 0) return false;
+        lavaAt = now + 40;
+        Vector want = goal != null && goal.getWorld() == p.getWorld() ? goal.toVector().subtract(p.getLocation().toVector()).setY(0) : new Vector();
+        dir = want.lengthSquared() < 0.01 ? new Vector(1, 0, 0).rotateAroundY(rng.nextDouble() * 6.28) : want.normalize();
+        if (pearlSpot(p) == null) return false;
+        goalHint = goal;
+        mode = Mode.PEARL; started = now; phase = 0; tries = 3; aimOn = false; waitUntil = now + 1;
+        prevSlot = p.getInventory().getHeldItemSlot();
+        lavaAt = now + 110;                                                          // one at a time: a high lob is in the air for a while
+        b.combat().log("LAVA: pearls out");
+        return true;
+    }
+    private long lavaAt;
 
     /** Air, or a block it may break: not bedrock-like, not too slow with its best tool, and no lava/water behind it. */
     private boolean diggable(Player p, Block bl) {
@@ -367,6 +409,7 @@ final class HoleEscape {
         if (next == null) {                                                      // the way up is open: jump onto the stair
             if (!b.grounded()) return;
             Block floor = w.getBlockAt(x + dx, y, z + dz);
+            if (!footing(w, x + dx, y, z + dz)) { failed.add(Mode.DIG); finish(p, false); return; }
             if (!floor.getType().isSolid()) {                                   // no step to stand on: walk/drop instead
                 Vector v = p.getVelocity();
                 v.setX(dx * 0.22); v.setZ(dz * 0.22);
@@ -450,14 +493,23 @@ final class HoleEscape {
     // ------------------------------------------------------------------ pearl out (last resort)
     private Location pearlSpot(Player p) {
         Location here = p.getLocation();
-        for (int k = 0; k < 10; k++) {
-            Vector d = dir.clone().rotateAroundY((k % 2 == 0 ? 1 : -1) * (k / 2) * 0.45);
-            double dist = 6 + rng.nextInt(9);
+        for (int k = 0; k < 18; k++) {
+            Vector d = dir.clone().rotateAroundY((k % 2 == 0 ? 1 : -1) * (k / 2) * 0.38);
+            double dist = 6 + rng.nextInt(9) + (k > 9 ? rng.nextInt(6) : 0);
             Location spot = Ground.safe(here.getWorld(), here.getX() + d.getX() * dist, here.getZ() + d.getZ() * dist, here.getBlockY() + 4, true);
-            if (spot == null || trapped(spot)) continue;
-            if (Ballistics.solve(p.getEyeLocation().toVector(), spot.toVector().add(new Vector(0, 0.3, 0)), 1.5, 0.03, 0.99) != null) return spot;
+            if (spot == null || !level(spot) || trapped(spot)) continue;
+            if (Ballistics.pearl(here.getWorld(), p.getEyeLocation().toVector(), spot) != null) return spot;
         }
         return null;
+    }
+
+    /** Not right at an edge. */
+    private static boolean level(Location l) {
+        for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            Location n = Ground.standable(l.getWorld(), l.getX() + d[0], l.getZ() + d[1], l.getBlockY());
+            if (n == null || Math.abs(n.getY() - l.getY()) > 1.1) return false;
+        }
+        return true;
     }
 
     private Location pearlTarget;
@@ -468,7 +520,7 @@ final class HoleEscape {
             int s = Gear.findSlot(p.getInventory(), Material.ENDER_PEARL);
             if (pearlTarget == null || s < 0) { finish(p, false); return; }
             Gear.hold(p.getInventory(), s);
-            Vector d = Ballistics.solve(p.getEyeLocation().toVector(), pearlTarget.toVector().add(new Vector(0, 0.3, 0)), 1.5, 0.03, 0.99);
+            Vector d = Ballistics.pearl(p.getWorld(), p.getEyeLocation().toVector(), pearlTarget);
             if (d == null) { finish(p, false); return; }
             look(d);
             phase = 1;
@@ -476,7 +528,7 @@ final class HoleEscape {
             return;
         }
         if (phase == 1) {
-            Vector d = Ballistics.solve(p.getEyeLocation().toVector(), pearlTarget.toVector().add(new Vector(0, 0.3, 0)), 1.5, 0.03, 0.99);
+            Vector d = Ballistics.pearl(p.getWorld(), p.getEyeLocation().toVector(), pearlTarget);
             if (d == null) { finish(p, false); return; }
             look(d);
             p.launchProjectile(EnderPearl.class, d.normalize().multiply(1.5));

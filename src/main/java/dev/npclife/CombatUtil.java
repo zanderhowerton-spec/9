@@ -47,6 +47,7 @@ final class CombatUtil {
     }
 
     private final Combat c;
+    final Trapper trap;                    // webs, head webs, chambers
 
     // healing
     private boolean healing, healUseOn, healMeta;
@@ -86,11 +87,11 @@ final class CombatUtil {
     private Entity potEngage;
     private Vector drinkFloor = new Vector(0, 0, 0);
 
-    CombatUtil(Combat c) { this.c = c; }
+    CombatUtil(Combat c) { this.c = c; this.trap = new Trapper(c, this); }
 
     private static NPCLifePlugin plugin() { return NPCLifePlugin.get(); }
     private PlayerInventory inv() { return c.me.getInventory(); }
-    private void later(long ticks, Runnable r) { Bukkit.getScheduler().runTaskLater(plugin(), r, Math.max(1, ticks)); }
+    private void later(long ticks, Runnable r) { NPCLifePlugin.later(ticks, r); }
     private double hpFrac() { return c.me.getHealth() / Math.max(1.0, c.me.getMaxHealth()); }
     private static float yawOf(Vector d) { return (float) Math.toDegrees(Math.atan2(-d.getX(), d.getZ())); }
     private static float pitchOf(Vector d) { return (float) Math.toDegrees(-Math.asin(Math.max(-1, Math.min(1, d.getY())))); }
@@ -102,7 +103,7 @@ final class CombatUtil {
         c.me.getWorld().playSound(c.me.getLocation(), key, SoundCategory.PLAYERS, volume, 0.4f / (c.rng.nextFloat() * 0.4f + 0.8f));
     }
 
-    private void sound(Block b) {
+    static void sound(Block b) {
         b.getWorld().playSound(b.getLocation().add(0.5, 0.5, 0.5), b.getBlockData().getSoundGroup().getPlaceSound(), 1f, 0.9f);
     }
 
@@ -110,20 +111,22 @@ final class CombatUtil {
     void passive() { fallTick(); swimTick(); webTick(); offhandTick(); healTick(); regenTick(); topUp(); }
 
     boolean busy() {
-        return (falling && (clutchIntent || windCushion)) || pickupAt > 0 || webReact > 0 || webBusyUntil > c.now || healing || bridging;
+        return (falling && (clutchIntent || windCushion)) || pickupAt > 0 || webReact > 0 || webBusyUntil > c.now || healing || bridging || trap.busy();
     }
 
-    boolean usingItem() { return healing || drawing; }
+    boolean usingItem() { return healing || drawing || c.brain.mount.lancing(); }
     boolean healing() { return healing; }
     boolean throwing() { return c.now < throwUntil; }
 
-    void tick() { }
+    void tick() { trap.tick(); }
 
     void think(double dist, double frac, double tFrac, boolean targetTrapped) {
         long now = c.now;
-        if (c.state == Combat.State.HEAL && !healing && now >= healCd && !throwing()) startHeal();
+        if (c.state == Combat.State.HEAL && !healing && now >= healCd && !throwing()) { trap.stop("heals first"); startHeal(); }
         if (healing || throwing() || c.shieldUp) return;                 // shielding: movement only, nothing else
+        if (c.brain.mount.riding()) return;                              // on horseback the horse makes the gap and does the chasing
         if (c.state == Combat.State.RETREAT && dist < 9) createGap(dist, frac);
+        if (trap.consider(dist)) return;
         if (targetTrapped && c.state != Combat.State.RETREAT && c.state != Combat.State.HEAL) unwebTarget(dist);
         tryWeb(dist, frac);
         tryWind(dist, frac);
@@ -133,11 +136,13 @@ final class CombatUtil {
     void reset() {
         healing = false; drawing = false; bridging = false; falling = false; clutchIntent = false; windCushion = false;
         webReact = 0; placed.clear();
+        trap.stop(null);
         try { AnimUtil.setUsingHeldItem(c.brain.npc(), false); } catch (Throwable ignored) { /* npc may be gone */ }
     }
 
     void stopUse() {
         if (healing) healing = false;
+        trap.stop(null);
         cancelDraw();
         if (bridging) { bridging = false; c.brain.setManualSneak(false); }
         AnimUtil.setUsingHeldItem(c.brain.npc(), false);
@@ -204,6 +209,7 @@ final class CombatUtil {
         PlayerInventory inv = inv();
         if (s < 0 || healing || throwing()) return;
         if (Gear.isAir(inv.getItem(s))) return;
+        c.brain.mount.lance(false);
         c.log("USE " + inv.getItem(s).getType() + " hp=" + Combat.fmt(c.me.getHealth()) + " food=" + c.me.getFoodLevel() + " sat=" + Combat.fmt(c.me.getSaturation())
                 + " enemy-dist=" + (c.target == null ? "-" : Combat.fmt(Combat.dist(c.me, c.target))));
         c.lowerShield();
@@ -418,7 +424,7 @@ final class CombatUtil {
         if (slot > 8) think += 5 + c.rng.nextInt(6);                              // not on the hotbar: has to open the inventory first
         later(think, () -> {
             if (id != offSwapId || !c.me.isValid()) return;
-            if (usingItem() || throwing() || webBusyUntil > c.now || pickupAt > 0) { retryOffhand(); return; }   // hands are busy
+            if (usingItem() || throwing() || trap.busy() || webBusyUntil > c.now || pickupAt > 0) { retryOffhand(); return; }   // hands are busy
             final PlayerInventory i2 = c.me.getInventory();
             int s2 = Gear.findSlot(i2, want);
             if (s2 < 0) return;
@@ -466,7 +472,7 @@ final class CombatUtil {
         Player p = c.me;
         long now = c.now;
         if (pickupAt > 0 && now >= pickupAt) pickupWater();
-        boolean ground = Brain.feetOnBlock(p) || p.isInWater() || p.isClimbing();
+        boolean ground = Brain.feetOnBlock(p) || p.isInWater() || p.isClimbing() || p.isInsideVehicle();
         if (ground) {
             if (falling) {
                 falling = false; clutchIntent = false; windCushion = false; clutchDecided = false;
@@ -540,16 +546,14 @@ final class CombatUtil {
     }
 
     // ------------------------------------------------------------------ cobwebs
-    static boolean inWeb(Entity e) {
-        Block f = e.getLocation().getBlock();
-        return f.getType() == Material.COBWEB || f.getRelative(BlockFace.UP).getType() == Material.COBWEB;
-    }
+    static boolean inWeb(Entity e) { return Los.inWeb(e); }
 
-    private static Block webBlock(Entity e) {
-        Block f = e.getLocation().getBlock();
-        if (f.getType() == Material.COBWEB) return f;
-        Block u = f.getRelative(BlockFace.UP);
-        return u.getType() == Material.COBWEB ? u : null;
+    private static Block webBlock(Entity e) { return Los.webOn(e); }
+
+    /** It just put a web down: the next ordinary one has to wait. */
+    void webbed() {
+        double lo = Combat.cfg("web-cooldown-min", 4), hi = Math.max(lo, Combat.cfg("web-cooldown-max", 9));
+        webCd = c.now + (long) ((lo + c.rng.nextDouble() * (hi - lo)) * 20);
     }
 
     private boolean hasBlade(PlayerInventory inv) {
@@ -560,6 +564,7 @@ final class CombatUtil {
         long now = c.now;
         if (!inWeb(c.me)) { webReact = 0; return; }
         if (now < webBusyUntil) return;
+        if (onlyBrushes(webBlock(c.me))) { webReact = 0; return; }                // an enemy hangs in it and it only touches the edge: steps back instead of cutting them loose
         if (webReact == 0) { webReact = now + c.prof.reactionTicks + c.rng.nextInt(7); return; }      // takes a moment to notice
         if (now < webReact) return;
         webReact = 0;
@@ -571,6 +576,13 @@ final class CombatUtil {
                 && !enemyWebbedNear(c.me.getLocation(), 3)) escapeWithWater();         // water would free a webbed enemy too
         else if (hasBlade(inv)) cutWeb();
         // otherwise it just walks out of the web, slowly
+    }
+
+    private boolean onlyBrushes(Block web) {
+        if (web == null || (web.getX() == c.me.getLocation().getBlockX() && web.getZ() == c.me.getLocation().getBlockZ())) return false;
+        org.bukkit.util.BoundingBox box = org.bukkit.util.BoundingBox.of(web);
+        for (Entity e : web.getWorld().getNearbyEntities(box)) if (e != c.me && e instanceof org.bukkit.entity.LivingEntity && c.isEnemy(e) && e.getBoundingBox().overlaps(box)) return true;
+        return false;
     }
 
     private void escapeWithWater() { escapeWithWater(webBlock(c.me)); }
@@ -649,7 +661,7 @@ final class CombatUtil {
         if (Combat.cfgB("web-drops-string", true)) web.getWorld().dropItemNaturally(web.getLocation().add(0.5, 0.5, 0.5), new ItemStack(Material.STRING, 1));
     }
 
-    private static boolean touchesWater(Block b) {
+    static boolean touchesWater(Block b) {
         for (BlockFace f : new BlockFace[]{BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST})
             if (b.getRelative(f).getType() == Material.WATER) return true;
         return false;
@@ -669,10 +681,12 @@ final class CombatUtil {
         int blade = Weapons.bestSlot(inv, Weapons.Kind.SWORD);
         if (blade < 0) return;                                                    // no sword: can't cut it
         Gear.hold(inv, blade);
-        final int total = 10 + c.rng.nextInt(7);
+        final int total = !Brain.feetOnBlock(c.me) && inWeb(c.me) ? 38 + c.rng.nextInt(9) : 10 + c.rng.nextInt(7);   // hanging in the web with no ground under its feet it takes five times as long, as in vanilla
         c.itemSwapUntil = c.now + total + 6;
+        webBusyUntil = Math.max(webBusyUntil, c.now + total + 6);
         Vector d = new Vector(web.getX() + 0.5, web.getY() + 0.5, web.getZ() + 0.5).subtract(c.me.getEyeLocation().toVector());
-        if (d.lengthSquared() > 0.01) { d.normalize(); c.forceAim(yawOf(d), pitchOf(d), total); }       // looks at the web while cutting it
+        if (web.equals(c.me.getEyeLocation().getBlock())) c.forceAim(c.yaw, c.pitch, total);              // its eyes are in it: it's all it can see anyway
+        else if (d.lengthSquared() > 0.01) { d.normalize(); c.forceAim(yawOf(d), pitchOf(d), total); }    // looks at the web while cutting it
         for (int tick = 2; tick < total; tick += 4 + c.rng.nextInt(2))
             later(tick, () -> { if (c.me.isValid() && web.getType() == Material.COBWEB) c.me.swingMainHand(); });   // swings the blade at it
         later(total, () -> {
@@ -742,7 +756,7 @@ final class CombatUtil {
      */
     private void tryWeb(double dist, double frac) {
         long now = c.now;
-        if (now < webCd || now < webLookAt || webBusyUntil > now || c.target == null || healing || throwing()) return;
+        if (now < webCd || now < webLookAt || webBusyUntil > now || !(c.target instanceof org.bukkit.entity.LivingEntity) || healing || throwing()) return;
         webLookAt = now + 8 + c.rng.nextInt(6);                                 // thinks about a web a couple of times a second, not every tick
         PlayerInventory inv = inv();
         int slot = Gear.findSlot(inv, Material.COBWEB);
@@ -759,55 +773,32 @@ final class CombatUtil {
         else if (c.state == Combat.State.PURSUE || (theyRun && dist > 3)) { p = 0.55; why = "they're running"; }
         else if (c.targetHealing() || (tFrac < 0.35 && theyRun)) { p = 0.65; why = "stop their heal/escape"; }
         else if (frac < c.prof.healAt + 0.1 && dist < 4.5) { p = 0.5; why = "web them, then heal"; }
-        else if (dist < 4.2) { p = Combat.cfg("web-exchange-chance", 0.18); why = "break their momentum"; }
+        else if (dist < 4.2) { p = Combat.cfg("web-exchange-chance", 0.18) * (trap.atWall() ? 0.15 : 1); why = "break their momentum"; }   // against a wall: rather a web in their head
         p *= Combat.cfg("web-frequency", 1.0) * (0.55 + 0.45 * c.prof.skill) * Math.min(1.3, 0.6 + c.prof.webAff * 0.5) * (0.6 + c.prof.utility * 0.8);
         if (why == null || c.rng.nextDouble() >= p) return;
         // where: where their feet WILL be by the time the web is down (reaction + turning + ping), read from how they've been moving
         Location tl0 = c.target.getLocation();
         Block b = predictFeet(tl0, tv, 3 + c.prof.reactionTicks / 5 + c.pingTicks());
         if (b == null) b = tl0.getBlock();
-        if (!b.getType().isAir() || c.me.getLocation().getBlock().equals(b) || !hasSupport(b)) return;   // never itself, never in mid-air
+        if (!Crosshair.free(b) || c.me.getLocation().getBlock().equals(b) || !hasSupport(b)) return;     // never itself, never in mid-air
         if (c.me.getEyeLocation().distance(b.getLocation().add(0.5, 0.3, 0.5)) > 4.6) return;          // block reach
-        final Block spot = b;
-        double lo = Combat.cfg("web-cooldown-min", 4), hi = Math.max(lo, Combat.cfg("web-cooldown-max", 9));
-        webCd = now + (long) ((lo + c.rng.nextDouble() * (hi - lo)) * 20);
-        webBusyUntil = now + 20;
-        c.lowerShield();
-        Gear.hold(inv, slot);                                                       // the switch to the web is visible in its hand
-        c.itemSwapUntil = now + 30;
-        c.log("WEB (" + why + ") at " + spot.getX() + "," + spot.getY() + "," + spot.getZ() + " dist=" + Combat.fmt(dist));
-        final Vector center = new Vector(spot.getX() + 0.5, spot.getY() + 0.15, spot.getZ() + 0.5);
-        later(1 + c.prof.reactionTicks / 5 + c.rng.nextInt(2), () -> aimThen(center, 12, () -> {   // looks at the spot first
-            if (!c.me.isValid() || c.target == null || c.me.getInventory().getItemInMainHand().getType() != Material.COBWEB) { c.restoreWeaponLater(2); return; }
-            Block put = spot;
-            if (c.prof.skill >= 0.5) {                                              // a good player corrects at the last moment if they changed direction
-                Block now2 = predictFeet(c.target.getLocation(), c.targetVel(), 1 + c.pingTicks());
-                if (now2 != null && !now2.equals(spot) && now2.getLocation().add(0.5, 0.5, 0.5).distance(spot.getLocation().add(0.5, 0.5, 0.5)) <= 1.5
-                        && c.me.getEyeLocation().distance(now2.getLocation().add(0.5, 0.3, 0.5)) <= 4.6 && !c.me.getLocation().getBlock().equals(now2)) put = now2;
-            }
-            if (!put.getType().isAir() || !hasSupport(put)) { c.restoreWeaponLater(2); return; }
-            if (inWeb(c.target)) { c.restoreWeaponLater(2); return; }                // a teammate just webbed them: a second web on top would only protect them
-            c.me.swingMainHand();                                                   // right click: the arm swings as it goes down
-            put.setType(Material.COBWEB);
-            Gear.consumeMaterial(c.me.getInventory(), Material.COBWEB);
-            sound(put);
-            Cleanup.track(put, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
-            if (c.rng.nextDouble() < 0.35) later(2 + c.rng.nextInt(2), () -> { if (c.me.isValid()) c.me.swingMainHand(); });   // a spammy double click, like players do
-            c.restoreWeaponLater(4 + c.rng.nextInt(4));
-        }));
+        if (Crosshair.find(c.me, c.me.getEyeLocation().toVector(), b, c.yaw, c.pitch) == null) return;       // nothing there it could click: somebody is standing in the way
+        webbed();
+        c.log("WEB (" + why + ") at " + b.getX() + "," + b.getY() + "," + b.getZ() + " dist=" + Combat.fmt(dist));
+        trap.web((org.bukkit.entity.LivingEntity) c.target, b, c.prof.reactionTicks / 5 + c.rng.nextInt(2));    // scrolls to the web, looks at the spot, clicks (see Trapper)
     }
 
     /**
      * The block their feet will be in after `ticks`, from their real movement - skilled NPCs read it well, others less so.
      * Follows steps up/down; null if there's nowhere a web could go.
      */
-    private Block predictFeet(Location from, Vector vel, int ticks) {
+    Block predictFeet(Location from, Vector vel, int ticks) {
         double lead = ticks * (0.45 + 0.55 * c.prof.skill);
         double err = (1 - c.prof.skill) * 0.6;
         Location at = from.clone().add(vel.getX() * lead + (c.rng.nextDouble() - 0.5) * err, 0, vel.getZ() * lead + (c.rng.nextDouble() - 0.5) * err);
         for (int dy : new int[]{0, 1, -1}) {
             Block b = at.clone().add(0, dy, 0).getBlock();
-            if (b.getType().isAir() && hasSupport(b)) return b;
+            if (Crosshair.free(b) && hasSupport(b)) return b;
         }
         return null;
     }
@@ -919,7 +910,7 @@ final class CombatUtil {
         long now = c.now;
         PlayerInventory inv = inv();
         if (now < pearlCd || c.target == null || c.me.getCooldown(Material.ENDER_PEARL) > 0 || Gear.findSlot(inv, Material.ENDER_PEARL) < 0) return;
-        if (!c.chasePearlReady(dist) || dist > 90 || c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 3) return;
+        if (c.wings() || !c.chasePearlReady(dist) || dist > 90 || c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 3) return;
         Location spot = landingNear(c.target.getLocation());
         if (spot == null) return;
         c.chasePearlUsed = true;
@@ -931,7 +922,7 @@ final class CombatUtil {
         long now = c.now;
         PlayerInventory inv = inv();
         if (now < pearlCd || Gear.findSlot(inv, Material.ENDER_PEARL) < 0 || c.me.getHealth() <= Combat.cfg("pearl-damage", 5) + 3) return false;
-        if (c.state != Combat.State.PURSUE || !c.chaseDecided || !c.chasePearl || c.chasePearlUsed) return false;
+        if (c.wings() || c.state != Combat.State.PURSUE || !c.chaseDecided || !c.chasePearl || c.chasePearlUsed) return false;
         Location spot = landingNear(goal);
         if (spot == null) return false;
         c.chasePearlUsed = true;
@@ -1213,10 +1204,11 @@ final class CombatUtil {
     // ------------------------------------------------------------------ opening a gap (instead of backing up forever)
     void createGap(double dist, double frac) {
         long now = c.now;
-        if (now < gapCd || throwing() || healing) return;
+        if (now < gapCd || throwing() || healing || trap.busy()) return;
         gapCd = now + 25 + c.rng.nextInt(25);
         PlayerInventory inv = inv();
-        boolean pearl = c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
+        if (c.wings() && c.target != null && c.brain.flight.getAway(c.target)) { c.gapUntil = now + 60; return; }   // elytra soldier: up and away
+        boolean pearl = !c.wings() && c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
                 && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
         boolean wind = c.prof.has(0.4) && now >= windCd && c.me.getCooldown(Material.WIND_CHARGE) <= 0 && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
         boolean lunge = c.prof.has(0.7) && now >= lungeCd && Weapons.bestSlot(inv, Weapons.Kind.SPEAR) >= 0;   // pros: lunge swap out of trouble
@@ -1267,7 +1259,8 @@ final class CombatUtil {
     boolean canGap() {
         long now = c.now;
         PlayerInventory inv = inv();
-        boolean pearl = c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
+        if (c.brain.mount.riding() || (c.wings() && c.brain.flight.canGo())) return true;
+        boolean pearl = !c.wings() && c.prof.has(0.35) && now >= pearlCd && c.me.getCooldown(Material.ENDER_PEARL) <= 0
                 && Gear.findSlot(inv, Material.ENDER_PEARL) >= 0 && c.me.getHealth() > Combat.cfg("pearl-damage", 5) + 1.5;
         boolean wind = c.prof.has(0.4) && now >= windCd && c.me.getCooldown(Material.WIND_CHARGE) <= 0 && Gear.findSlot(inv, Material.WIND_CHARGE) >= 0;
         boolean lunge = c.prof.has(0.7) && now >= lungeCd && Weapons.bestSlot(inv, Weapons.Kind.SPEAR) >= 0;
@@ -1317,7 +1310,7 @@ final class CombatUtil {
         }
         boolean cued = potCueAt > 0 && now >= potCueAt;
         if (!cued && now % 10 != c.brain.npc().getId() % 10) return;              // staggered: cheap with 100 NPCs
-        if (healing || throwing() || bridging || falling || c.shieldUp || drawing) return;
+        if (healing || throwing() || bridging || falling || c.shieldUp || drawing || trap.busy()) return;
         if (c.state == Combat.State.HEAL || c.state == Combat.State.RETREAT) return;
 
         // 1) potions: ONLY in combat or when an enemy is near. Splash first, drinkable once those are gone. Works while walking.
@@ -1450,7 +1443,7 @@ final class CombatUtil {
 
     private void swimTick() {
         Player p = c.me;
-        if (!p.isInWater()) { swimUp = false; swimIgnore = false; return; }
+        if (!p.isInWater() || p.isInsideVehicle()) { swimUp = false; swimIgnore = false; return; }
         boolean submerged = p.getEyeLocation().getBlock().getType() == Material.WATER;
         Vector v = p.getVelocity();
         PotionEffectType wb = PotionEffectType.getByKey(NamespacedKey.minecraft("water_breathing"));

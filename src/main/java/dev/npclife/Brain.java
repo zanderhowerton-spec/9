@@ -26,7 +26,6 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 
@@ -86,10 +85,11 @@ final class Brain {
     boolean near = true;
     boolean scripted;                                        // marching / giving a speech: autonomous wandering is paused
     private final Combat combat;
-    private final SprintJumper jumper = new SprintJumper();
+    final Walker walker = new Walker(this);
     final HoleEscape escape = new HoleEscape(this);
     final WaterEscape water = new WaterEscape(this);
     final ElytraFlight flight = new ElytraFlight(this);
+    final Mount mount = new Mount(this);
     boolean isFlyer() { return t.flyer(); }
     LifeTrait trait() { return t; }
     Entity body() { return ent(); }
@@ -138,22 +138,6 @@ final class Brain {
     boolean grounded() { Entity e = ent(); return e != null && onGround(e); }
     void hop() { Entity e = ent(); if (e != null) jump(e); }
 
-    /** A held-jump sprint jump: 0.42 up plus vanilla's 0.2 boost the way it's running. Returns false if it can't jump now. */
-    boolean sprintHop() {
-        Entity e = ent();
-        if (e == null || !canJump() || e.isInWater() || (e instanceof LivingEntity le && le.isClimbing()) || !feetOnBlock(e)) return false;
-        Vector v = e.getVelocity();
-        Vector dir = new Vector(v.getX(), 0, v.getZ());
-        if (dir.lengthSquared() > 0.0025) dir.normalize();
-        else {
-            double yaw = Math.toRadians(e.getLocation().getYaw());
-            dir = new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
-        }
-        v.setY(0.42);
-        if (e instanceof Player p && p.isSprinting()) v.add(dir.multiply(0.2));
-        e.setVelocity(v);
-        return true;
-    }
     boolean canReach(Location dest) { return reachable(dest); }
 
     /** Stops whatever the NPC was doing so a fight / march / speech can take over. */
@@ -170,11 +154,20 @@ final class Brain {
     void scriptEnd() { scripted = false; travelJump = false; nextThink = now + 20; }
     /** While travelling to a destination: sprint-jump (checked before every jump). */
     void setTravelJump(boolean on) { travelJump = on; }
+    boolean travelling() { return travelJump; }
+    private Location bound;
+    private long boundAt;
+    /** Where its march is going in the end (its own place in the column may be out on a river for the moment). */
+    void bound(Location l) { bound = l; boundAt = now; }
+    /** Turning its head to something right now. */
+    boolean looking() { return lookOn; }
+    /** Got on or off its horse. */
+    void saddled() { if (mount.riding()) { autoSneak = false; manualSneak = false; if (combat.shieldUp) combat.lowerShield(); } syncPose(); }
 
     // ---------------------------------------------------------------- helpers
     private Personality p() { return t.personality(); }
     private Entity ent() { return t.getNPC().isSpawned() ? t.getNPC().getEntity() : null; }
-    private Navigator nav() { return t.getNPC().getNavigator(); }
+    private Navigator nav() { return mount.riding() ? mount.nav : walker; }        // on its own legs, or in the saddle: then the horse does the walking
     private static long ticks(double sec) { return Math.max(1L, (long) (sec * 20.0)); }
     private double rand(double a, double b) { return b <= a ? a : a + rng.nextDouble() * (b - a); }
     private long dur(ActionConfig c) { return ticks(forcedSec > 0 ? forcedSec : rand(c.durMin, c.durMax)); }
@@ -201,10 +194,18 @@ final class Brain {
             for (double z : new double[]{bb.getMinZ() + 0.001, bb.getMaxZ() - 0.001})
                 for (double dy : new double[]{0.05, 0.55}) {                     // the block under the feet (and fences/walls, 1.5 tall)
                     Block b = w.getBlockAt((int) Math.floor(x), (int) Math.floor(y - dy), (int) Math.floor(z));
-                    if (b.isPassable() || b.isLiquid()) continue;
-                    double top = b.getBoundingBox().getMaxY();
-                    if (top >= y - 0.06 && top <= y + 0.02) return true;
+                    if (!b.isPassable() && !b.isLiquid() && holds(b, x, y, z)) return true;
                 }
+        return false;
+    }
+
+    /** Is there a surface of this block right under that point? A stair has two: its outline is a full block, its lower step isn't. */
+    private static boolean holds(Block b, double x, double y, double z) {
+        if (b.getType().isOccluding()) return b.getY() + 1 >= y - 0.06 && b.getY() + 1 <= y + 0.02;
+        for (org.bukkit.util.BoundingBox s : b.getCollisionShape().getBoundingBoxes()) {
+            double top = b.getY() + s.getMaxY(), lx = x - b.getX(), lz = z - b.getZ();
+            if (top >= y - 0.06 && top <= y + 0.02 && lx >= s.getMinX() - 0.001 && lx <= s.getMaxX() + 0.001 && lz >= s.getMinZ() - 0.001 && lz <= s.getMaxZ() + 0.001) return true;
+        }
         return false;
     }
     private boolean insideRadius(Location l) {
@@ -219,10 +220,12 @@ final class Brain {
         now = tickNow;
         Entity e = ent();
         if (e == null) return;
+        if (e instanceof Player mp) mount.tick(mp, now);                          // on horseback: the horse is ridden from here (also when nobody is close)
         if (flight.active() && e instanceof Player fp && flight.tick(fp, now)) return;   // in the air: nothing else steers it (also when nobody is close)
         flight.retry(now);
         if (e instanceof Player fp && flight.fell(fp, now)) return;
-        lavaGuard(e);
+        boolean ride = mount.riding();
+        if (!ride) { lavaGuard(e); if (e instanceof Player wp) walker.tick(wp, now); }
         if (!near) return;
         if (e instanceof Player fp) flight.idle(fp, now);
         t.ensureCenter();
@@ -238,18 +241,24 @@ final class Brain {
         foodTick(e);
         freezeTick(e);
         floatGuard(e);
-        portalGuard(e);
+        if (!ride) portalGuard(e);
         if (nav().isNavigating()) { lastNavAt = now; Location g = nav().getTargetAsLocation(); if (g != null) lastNavGoal = g; }
         if (e instanceof Player pe) {
             Entity tg = combat.target;
             boolean fightFar = tg != null && tg.isValid() && tg.getWorld() == e.getWorld() && tg.getLocation().distance(e.getLocation()) > 4;
-            Location goal = fightFar ? tg.getLocation() : lastNavGoal;
+            Location goal = fightFar ? tg.getLocation() : bound != null && now - boundAt < 60 && bound.getWorld() == e.getWorld() ? bound : lastNavGoal;
             pickupTick(pe);
-            if (water.tick(pe, now)) return;                                         // in a river / lake: get out first
-            if (escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
+            if (!ride && lavaSwim(pe, goal)) {                                       // (eats and drinks meanwhile, but swims on)
+                Vector swim = pe.getVelocity();
+                combat.tick(now, e);
+                if (nav().isNavigating()) nav().cancelNavigation();
+                if (pe.isValid() && !pe.isDead()) pe.setVelocity(swim);
+                return;
+            }
+            if (!ride && water.tick(pe, now, fightFar || now - lastNavAt < 200 ? goal : null)) return;   // in a river / lake: get out first
+            if (!ride && escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
         }
         if (combat.tick(now, e)) return;                      // fighting (or a combat emergency): combat owns this NPC
-        if (travelJump && e instanceof Player tp) jumper.tick(this, tp, now);
         boolean busy = !slots.isEmpty() || lookOn || manualHop || sprintJump || seq != null || useCont || useUntil > 0;
         if (!t.isEnabled() && !busy) return;
 
@@ -259,7 +268,7 @@ final class Brain {
         if (useUntil > 0 && !useCont && now >= useUntil) { useUntil = 0; AnimUtil.play(e, "STOP_USE_ITEM"); }
         if ((useCont || useUntil > 0) && now >= nextUse) { nextUse = now + 15; AnimUtil.play(e, "START_USE_MAINHAND_ITEM"); }
         if (manualHop && now >= nextJump && onGround(e)) { jump(e); nextJump = now + 9 + rng.nextInt(6); }
-        if (sprintJump) sprintJumpTick(e);
+        if (sprintJump && !ride) sprintJumpTick(e);
         if (t.isEnabled() && !scripted && now >= nextBoundary) { nextBoundary = now + 20 + rng.nextInt(10); boundary(e); }
 
         for (Channel ch : Channel.values()) {
@@ -402,6 +411,7 @@ final class Brain {
 
     /** Returns true if the action actually started. */
     private boolean tryStart(ActionType ty, ActionConfig cfg, Entity e, Ctx c) {
+        if (mount.riding()) switch (ty) { case JUMP, SPRINT, SNEAK, SNEAK_SPAM, INTERACT, BROWSE -> { return false; } default -> { } }   // not from the saddle
         switch (ty) {
             case LOOK_AROUND -> {
                 float base = lookOn ? curYaw : e.getLocation().getYaw();
@@ -645,6 +655,7 @@ final class Brain {
 
     private void jump(Entity e) {
         if (!canJump() || !feetOnBlock(e)) return;                               // never a jump off thin air
+        launched(8);
         Vector v = e.getVelocity();
         v.setY(0.42);
         e.setVelocity(v);
@@ -714,7 +725,7 @@ final class Brain {
         if (outsideSince < 0) outsideSince = now;
         if (now - outsideSince > 20 * 15) {                  // could not walk back: snap to the safe side
             Location safe = findStandable(c.getWorld(), c.getX(), c.getZ(), c.getBlockY());
-            t.getNPC().teleport(safe != null ? safe : c, PlayerTeleportEvent.TeleportCause.PLUGIN);
+            mount.teleport(safe != null ? safe : c);
             outsideSince = -1; return;
         }
         Active m = slots.get(Channel.MOVE);
@@ -732,8 +743,8 @@ final class Brain {
     private void syncPose() {
         Entity e = ent();
         if (e == null) return;
-        boolean sneak = manualSneak || autoSneak;
-        boolean sprint = !sneak && !eating && (manualSprint || slots.get(Channel.SPRINT) != null);
+        boolean ride = mount.riding(), sneak = !ride && (manualSneak || autoSneak);       // (sneaking would get it off its horse)
+        boolean sprint = !ride && !sneak && !eating && (manualSprint || slots.get(Channel.SPRINT) != null);
         if (e instanceof Player pl) {
             if (sneak != appliedSneak) { t.getNPC().getOrAddTrait(SneakTrait.class).setSneaking(sneak); appliedSneak = sneak; }
             if (pl.isSprinting() != sprint) pl.setSprinting(sprint);
@@ -794,7 +805,7 @@ final class Brain {
         velPitch += (desP - velPitch) * 0.3f;
         curYaw = HeadUtil.wrap(curYaw + velYaw);
         curPitch = (float) Personality.clamp(curPitch + velPitch, -85, 85);
-        HeadUtil.apply(e, curYaw, curPitch, nav().isNavigating());
+        HeadUtil.apply(e, curYaw, curPitch, nav().isNavigating() && !mount.riding());
         if (lookMode != LookMode.ENTITY && !lookHold && Math.abs(dy) < 0.4f && Math.abs(dp) < 0.4f) lookOn = false;
     }
 
@@ -932,6 +943,7 @@ final class Brain {
         Entity e = ent();
         if (e == null) return false;
         if (!NPCLifePlugin.get().getConfig().getBoolean("check-paths", true)) return true;
+        if (mount.riding()) return true;                                          // the horse finds its own way round
         if (!canNavigateLooked) {
             canNavigateLooked = true;
             try { canNavigate = Navigator.class.getMethod("canNavigateTo", Location.class); } catch (Throwable ex) { canNavigate = null; }
@@ -1141,7 +1153,7 @@ final class Brain {
     /** Picks up items lying at its feet, like a player walking over them - only as much as still fits in its inventory. */
     private void pickupTick(Player p) {
         if (now % 5 != t.getNPC().getId() % 5 || p.isDead() || !NPCLifePlugin.get().getConfig().getBoolean("pickup-items", true)) return;
-        for (Entity near : p.getNearbyEntities(1.0, 0.5, 1.0)) {
+        for (Entity near : mount.riding() ? mount.horse().getNearbyEntities(1.0, 0.2, 1.0) : p.getNearbyEntities(1.0, 0.5, 1.0)) {
             if (!(near instanceof org.bukkit.entity.Item it) || !it.isValid() || it.getPickupDelay() > 0 || !it.canPlayerPickup()) continue;
             if (it.getOwner() != null && !it.getOwner().equals(p.getUniqueId())) continue;
             ItemStack st = it.getItemStack();
@@ -1201,15 +1213,23 @@ final class Brain {
      * own pathfinder happily slides down the vines on a Nether cliff. It stops, and goes another way round for a moment (see way()).
      */
     private void lavaGuard(Entity e) {
-        if (now < lavaCheckAt || !nav().isNavigating() || combat.engaged()) return;
+        if (combat.engaged()) return;
+        Vector push = e.getVelocity();
+        double sp = Math.hypot(push.getX(), push.getZ());
+        if (sp > 0.004 && sp < 0.5 && push.getY() < 0.2 && feetOnBlock(e) && lava(e.getLocation(), new Vector(push.getX() / sp, 0, push.getZ() / sp), 0.32 + sp * 2, true)) {
+            e.setVelocity(footing(e).setY(Math.min(push.getY(), 0)));                  // right at the edge, with lava down there: whoever is pushing, it holds on
+            if (nav().isNavigating()) lavaCheckAt = Math.min(lavaCheckAt, now);
+        }
+        if (now < lavaCheckAt || !nav().isNavigating()) return;
         lavaCheckAt = now + 2;
         Location l = e.getLocation();
-        if (l.getBlock().getType() == Material.LAVA) return;                          // too late: just gets out
+        if (l.getBlock().getType() == Material.LAVA) return;                          // too late: see lavaSwim
         Vector dir = heading(e);
         if (!lava(l, dir, 0.7, false) && !lava(l, dir, 1.4, true)) return;
         Location goal = nav().getTargetAsLocation();
         if (goal != null) markBad(goal);
         nav().cancelNavigation();
+        walker.turnedBack();
         Active m = slots.get(Channel.MOVE);
         if (m != null) finish(m, true);
         e.setVelocity(footing(e).setY(Math.min(e.getVelocity().getY(), 0)));
@@ -1224,6 +1244,50 @@ final class Brain {
         detourUntil = now + (detour == null ? 10 : 45);
         combat.log("LAVA ahead - stopped, going round");
     }
+
+    /** It fell into lava: up to the surface, to the nearest edge and out - or away with a pearl, if there's no edge near. */
+    private boolean lavaSwim(Player p, Location goal) {
+        if (!p.isInLava() || p.isDead() || p.isInsideVehicle()) { shore = null; return false; }
+        if (escape.active()) return false;                                            // is just throwing a pearl
+        Location l = p.getLocation();
+        World w = l.getWorld();
+        if (nav().isNavigating()) nav().cancelNavigation();
+        int top = l.getBlockY();
+        while (top < l.getBlockY() + 40 && w.getBlockAt(l.getBlockX(), top, l.getBlockZ()).getType() == Material.LAVA) top++;   // the first block above the lava
+        if (shore == null || now >= shoreAt || shore.getWorld() != w) {
+            if (shore == null) combat.log("LAVA: fell in - gets out");
+            shoreAt = now + 30;
+            Location best = null;
+            double bd = Double.MAX_VALUE;
+            for (int r = 1; r <= 14 && (best == null || r < bd); r++)
+                for (int i = 0, n = 6 + r * 4; i < n; i++) {
+                    double a = Math.PI * 2 * i / n;
+                    int x = (int) Math.floor(l.getX() + Math.cos(a) * r), z = (int) Math.floor(l.getZ() + Math.sin(a) * r);
+                    if (!w.isChunkLoaded(x >> 4, z >> 4)) continue;
+                    for (int y = top + 1; y >= top - 1; y--) {
+                        Block f = w.getBlockAt(x, y - 1, z);
+                        if (f.isPassable() || f.isLiquid() || !free(w.getBlockAt(x, y, z)) || !free(w.getBlockAt(x, y + 1, z))) continue;
+                        double d = Math.hypot(x + 0.5 - l.getX(), z + 0.5 - l.getZ()) + (y > top ? 1.5 : 0);
+                        if (d < bd) { bd = d; best = new Location(w, x + 0.5, y, z + 0.5); }
+                        break;
+                    }
+                }
+            shore = best != null ? best : l.clone();
+            shoreFar = best == null ? 99 : bd;
+        }
+        boolean under = p.getEyeLocation().getBlock().getType() == Material.LAVA;
+        if (!under && shoreFar > 5 && escape.lavaPearl(p, now, goal)) return true;
+        double dx = shore.getX() - l.getX(), dz = shore.getZ() - l.getZ(), d = Math.hypot(dx, dz), v = d < 0.2 ? 0 : 0.075;
+        double y = under ? 0.09 : p.getVelocity().getY() < 0.02 ? 0.03 : p.getVelocity().getY();
+        if (d < 1.5 && !under && shore.getY() - l.getY() < 1.9) { v = 0.13; y = shore.getY() > l.getY() + 0.05 ? shore.getY() - l.getY() > 0.7 ? 0.47 : 0.34 : y; launched(10); }   // at the edge: climbs out
+        p.setVelocity(new Vector(d < 0.01 ? 0 : dx / d * v, y, d < 0.01 ? 0 : dz / d * v));
+        if (d > 0.3) HeadUtil.apply(p, (float) Math.toDegrees(Math.atan2(-dx, dz)), -5f, false);
+        return true;
+    }
+    private static boolean free(Block x) { return x.isPassable() && !x.isLiquid() && x.getType() != Material.FIRE && x.getType() != Material.COBWEB; }
+    private Location shore;
+    private long shoreAt;
+    private double shoreFar;
 
     /** Where to walk to get to the goal: straight there, or for a moment round some lava. */
     Location way(Location goal) {
@@ -1248,7 +1312,7 @@ final class Brain {
     private Vector heading(Entity e) {
         Vector v = e.getVelocity().setY(0);
         if (v.lengthSquared() > 0.0016) return v.normalize();
-        Location g = nav().isNavigating() ? nav().getTargetAsLocation() : null;       // about to set off
+        Location g = !nav().isNavigating() ? null : nav() == walker ? walker.next(e.getLocation()) : nav().getTargetAsLocation();   // about to set off
         if (g != null && g.getWorld() == e.getWorld()) {
             Vector to = g.toVector().subtract(e.getLocation().toVector()).setY(0);
             if (to.lengthSquared() > 0.01) return to.normalize();
@@ -1360,17 +1424,13 @@ final class Brain {
 
     private void teleportHome(Location c) {
         Location safe = findStandable(c.getWorld(), c.getX(), c.getZ(), c.getBlockY());
-        t.getNPC().teleport(safe != null ? safe : c, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        mount.teleport(safe != null ? safe : c);
         homeOutsideSince = -1; homeWalkStart = -1;
     }
 
     // ---------------------------------------------------------------- sprint-jump
     private void sprintJumpTick(Entity e) {
-        if (nav().isNavigating()) {
-            if (e instanceof Player pl && !pl.isSprinting() && manualSprint && !eating && !manualSneak && !autoSneak) pl.setSprinting(true);
-            boolean sprinting = e instanceof Player pl2 && pl2.isSprinting();
-            if (sprinting && now >= nextJump && onGround(e) && sprintHop()) nextJump = now + 1;    // holding jump: jumps again the moment it lands
-        } else if (slots.get(Channel.MOVE) == null && now >= nextSJ) {
+        if (!nav().isNavigating() && slots.get(Channel.MOVE) == null && now >= nextSJ) {
             nextSJ = now + 20;
             force(ActionType.WALK, -1);                      // keep travelling so it really sprint-jumps forward
         }
@@ -1501,7 +1561,7 @@ final class Brain {
 
     void wave() {                                                               // cheering: only the main hand swings
         for (int i = 0; i < 4; i++)
-            Bukkit.getScheduler().runTaskLater(NPCLifePlugin.get(), () -> swing(false), i * 7L);
+            NPCLifePlugin.later(i * 7L, () -> swing(false));
     }
 
     /** Start an action right now (ignores probability/cooldown, interrupts lower things). */

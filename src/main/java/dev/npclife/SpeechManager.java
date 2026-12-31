@@ -211,8 +211,8 @@ final class SpeechManager {
         if (now >= f.nextSwing) {
             b.swing(false);
             if (rng.nextDouble() < 0.25) {                                          // sometimes a quick flurry
-                Bukkit.getScheduler().runTaskLater(plugin, () -> b.swing(false), 4L);
-                Bukkit.getScheduler().runTaskLater(plugin, () -> b.swing(false), 8L);
+                NPCLifePlugin.later(4, () -> b.swing(false));
+                NPCLifePlugin.later(8, () -> b.swing(false));
             }
             f.nextSwing = now + (long) ((6 + rng.nextInt(20)) / e);
         }
