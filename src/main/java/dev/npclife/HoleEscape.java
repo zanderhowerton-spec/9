@@ -247,6 +247,7 @@ final class HoleEscape {
         }
         Block feet = w.getBlockAt(l.getBlockX(), baseY, l.getBlockZ());
         if (l.getY() >= baseY + 1.0 && feet.isPassable() && !feet.isLiquid()) {
+            if (!Cleanup.spare(feet)) { finish(p, false); return; }                 // a sign or the like: that stays
             int s = blockSlot(inv);
             if (s < 0) { finish(p, false); return; }
             Gear.hold(inv, s);
@@ -259,7 +260,7 @@ final class HoleEscape {
             w.playSound(feet.getLocation().add(0.5, 0.5, 0.5), feet.getBlockData().getSoundGroup().getPlaceSound(), SoundCategory.BLOCKS, 1f, 0.8f);
             if (cfgB("remove-placed-blocks", true)) {
                 long ttl = (long) (Combat.cfg("cleanup-seconds", 60) * 20);
-                if (old.getMaterial().isAir()) Cleanup.track(feet, ttl); else Cleanup.trackReplace(feet, old, ttl);
+                Cleanup.trackReplace(feet, old, ttl);
             }
             steps++;
             jumped = false;
@@ -337,7 +338,7 @@ final class HoleEscape {
         if (bl.isLiquid()) return false;
         Material m = bl.getType();
         if (m.getHardness() < 0 || m == Material.BEDROCK || m == Material.BARRIER || m.name().contains("COMMAND") || m == Material.END_PORTAL_FRAME
-                || m == Material.REINFORCED_DEEPSLATE || m.name().contains("CHEST") || m.name().contains("SHULKER") || m == Material.SPAWNER) return false;
+                || m == Material.REINFORCED_DEEPSLATE || !Cleanup.spare(bl)) return false;   // chests, barrels, furnaces, beds, doors ...: hands off
         for (int[] d : new int[][]{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -1}}) {
             Material n = bl.getRelative(d[0], d[1], d[2]).getType();
             if (n == Material.LAVA || n == Material.WATER) return false;

@@ -24,13 +24,13 @@ final class BrainManager {
 
     BrainManager(NPCLifePlugin plugin) { this.plugin = plugin; }
 
-    void start() { task = Bukkit.getScheduler().runTaskTimer(plugin, this::run, 1L, 1L); }
+    void start() { Cleanup.load(); task = Bukkit.getScheduler().runTaskTimer(plugin, this::run, 1L, 1L); }
 
     void setFlyersDown() { for (LifeTrait t : new ArrayList<>(traits)) try { t.brain().flight.setDown(); } catch (Throwable ex) { /* then it drops down after the restart */ } }
 
     void stop() {
         if (task != null) task.cancel();
-        Cleanup.flush();
+        try { Cleanup.stop(); } catch (Throwable ex) { plugin.getLogger().log(java.util.logging.Level.WARNING, "Putting blocks back", ex); }
         for (LifeTrait t : new ArrayList<>(traits)) try { t.brain().shutdown(); } catch (Throwable ex) { plugin.getLogger().log(java.util.logging.Level.WARNING, "Shutting down " + t.getNPC().getName(), ex); }
         traits.clear();
     }
@@ -178,9 +178,9 @@ final class BrainManager {
 
     private void run() {
         tick++;
+        if (tick % 20 == 5) try { Cleanup.tick(tick); } catch (Throwable ex) { plugin.getLogger().log(java.util.logging.Level.WARNING, "Putting blocks back", ex); }   // also when the last NPC is gone
         if (traits.isEmpty()) return;
         if (tick % 20 == 1) { refreshNear(); rebuildPool(); }
-        if (tick % 20 == 5) Cleanup.tick(tick);
         for (LifeTrait t : new ArrayList<>(traits)) {
             try { t.brain().tick(tick); }
             catch (Throwable ex) {

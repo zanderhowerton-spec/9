@@ -42,6 +42,13 @@ final class CombatListener implements Listener {
         if (!Combat.isNpc(e.getPlayer())) knocks.put(e.getPlayer().getUniqueId(), new Knock(NPCLifePlugin.get().brains().now(), e.getVelocity()));
     }
 
+    /** A block or a bucket of a player's own, where an NPC's web, box or water was a moment ago: his stays. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlace(org.bukkit.event.block.BlockPlaceEvent e) { Cleanup.own(e.getBlockPlaced(), e.getBlockPlaced().getType()); }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBucket(org.bukkit.event.player.PlayerBucketEmptyEvent e) { Cleanup.own(e.getBlock(), e.getBucket() == org.bukkit.Material.LAVA_BUCKET ? org.bukkit.Material.LAVA : org.bukkit.Material.WATER); }
+
     @EventHandler
     public void onPot(ProjectileLaunchEvent e) {
         if (e.getEntity() instanceof ThrownPotion tp && tp.getShooter() instanceof Player p && !Combat.isNpc(p))

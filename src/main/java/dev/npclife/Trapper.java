@@ -6,7 +6,6 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -273,13 +272,12 @@ final class Trapper {
 
     private void put(Material m, String ttlKey, double ttlSeconds) {
         BlockData old = cell.getBlockData();
-        boolean plant = !cell.getType().isAir() && !(old instanceof Bisected);
         c.me.swingMainHand();                                                    // right click: the arm swings as it goes down
         cell.setType(m);
         Gear.consumeMaterial(c.me.getInventory(), m);
         CombatUtil.sound(cell);
         long ttl = (long) (Combat.cfg(ttlKey, ttlSeconds) * 20);
-        if (plant) Cleanup.trackReplace(cell, old, ttl); else Cleanup.track(cell, ttl);
+        Cleanup.trackReplace(cell, old, ttl);
     }
 
     // ------------------------------------------------------------------ where the head web goes

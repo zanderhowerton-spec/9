@@ -495,7 +495,7 @@ final class CombatUtil {
             if (dangerous && g != null && !g.liquid && !g.lava) {
                 double attempt = c.prof.elite ? 1.0 : Math.max(0.45, Math.min(0.97, Combat.cfg("clutch-chance", 0.8) + (c.prof.skill - 0.5) * 0.2));
                 PlayerInventory inv = inv();
-                if (Gear.findSlot(inv, Material.WATER_BUCKET) >= 0 && c.rng.nextDouble() < attempt * (1 - c.prof.mistake * 0.5)) {
+                if (Gear.findSlot(inv, Material.WATER_BUCKET) >= 0 && !p.getWorld().isUltraWarm() && c.rng.nextDouble() < attempt * (1 - c.prof.mistake * 0.5)) {   // (in the Nether water is gone at once)
                     clutchIntent = true;
                     Gear.holdMaterial(inv, Material.WATER_BUCKET);                // equip early: it takes a moment
                     clutchReadyAt = now + c.prof.reactionTicks / 2;
@@ -519,11 +519,13 @@ final class CombatUtil {
 
     private void placeWater(GroundInfo g) {
         Block above = g.ground.getRelative(BlockFace.UP);
-        if (!(above.getType().isAir() || above.isPassable())) return;
+        if (!(above.getType().isAir() || above.isPassable() && Cleanup.spare(above))) return;
         PlayerInventory inv = inv();
         int s = Gear.findSlot(inv, Material.WATER_BUCKET);
         if (s < 0) return;
+        BlockData old = above.getBlockData();
         above.setType(Material.WATER);
+        Cleanup.trackReplace(above, old, 20L * 15);                               // in case nobody gets to pick it up again
         inv.setItem(s, new ItemStack(Material.BUCKET));
         placedWater = true;
         waterBlock = above;
@@ -570,7 +572,7 @@ final class CombatUtil {
         webReact = 0;
         PlayerInventory inv = inv();
         boolean enemyNear = c.target != null && Combat.dist(c.me, c.target) < 9;
-        boolean water = Gear.findSlot(inv, Material.WATER_BUCKET) >= 0;
+        boolean water = Gear.findSlot(inv, Material.WATER_BUCKET) >= 0 && !c.me.getWorld().isUltraWarm();
         webBusyUntil = now + 22;
         if (water && (enemyNear || c.prof.skill > 0.5) && c.rng.nextDouble() < 0.5 + c.prof.skill * 0.45
                 && !enemyWebbedNear(c.me.getLocation(), 3)) escapeWithWater();         // water would free a webbed enemy too
@@ -1120,17 +1122,19 @@ final class CombatUtil {
         Block ahead = below.getRelative(dx, 0, dz);
         c.forceAim(yawOf(bridgeDir), 78f, 2);                                                  // looks down the bridge like a real bridger
         if (!ahead.getType().isSolid()) {
+            if (!Cleanup.spare(ahead)) { stopBridge(); return; }
             if (now >= bridgeNext) {
                 int slot = Gear.placeableSlot(inv);
                 Gear.hold(inv, slot);
                 ItemStack held = inv.getItemInMainHand();
                 if (Gear.isAir(held)) return;
+                BlockData old = ahead.getBlockData();
                 ahead.setType(held.getType());
                 Gear.consume(inv, inv.getHeldItemSlot(), 1);
                 p.swingMainHand();
                 sound(ahead);
                 placed.add(ahead);
-                Cleanup.track(ahead, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
+                Cleanup.trackReplace(ahead, old, (long) (Combat.cfg("cleanup-seconds", 60) * 20));
                 bridgePlaced++;
                 bridgeNext = now + 5 + c.rng.nextInt(4) + (int) ((1 - c.prof.skill) * 5);
             }
@@ -1487,13 +1491,13 @@ final class CombatUtil {
         Block under = p.getLocation().getBlock().getRelative(BlockFace.DOWN);
         Material um = under.getType();
         if (um == Material.ICE || um == Material.PACKED_ICE || um == Material.BLUE_ICE) { iceBoostUntil = now + 10; iceNext = now + 2; return; }
-        if (!(um.isSolid() || um.isAir())) return;
+        if (!um.isAir() && !(um.isOccluding() && um.getHardness() >= 0 && Cleanup.spare(under))) return;   // only ordinary full blocks: no chests, no bedrock
         Material m = inv.getItem(slot).getType();
         BlockData old = under.getBlockData();
         under.setType(m);
         Gear.consume(inv, slot, 1);
         long ttl = (long) (Combat.cfg("cleanup-seconds", 60) * 20);
-        if (um.isAir()) Cleanup.track(under, ttl); else Cleanup.trackReplace(under, old, ttl);
+        Cleanup.trackReplace(under, old, ttl);
         sound(under);
         iceBoostUntil = now + 12;
         iceNext = now + 3 + c.rng.nextInt(3);                                            // spams a block every few ticks

@@ -70,6 +70,7 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 - Lava: nobody is pushed or digs himself off a ledge into it any more, and whoever falls in swims to the nearest edge or pearls out.
 - Fixed: an elytra soldier knocked off a tower didn't fly back up if his skin had loaded in between, or if he came down under a roof.
 - Fixed: an error in the console when the server stopped in the middle of a fight.
+- Fixed: blocks NPCs put down or dig away in a fight are always put right again - also when the last NPC is gone, when nobody was near before a restart, and when two of them used the same spot. A web or block of your own in that spot stays. They never take the place of a chest, barrel, sign, bed or door, and never use a water bucket in the Nether.
 
 ## New in 0.9.29
 - **Soldier types.** `/npcx army spawn 100 red type=elytra` (or a mix: `type=elytra:40,normal:60`), and `/npcx army type <type> [team=|army=|all]` for soldiers you already have. `army-default-type` in config.yml sets what you get without `type=`. Types are kept in saved armies and after restarts.
