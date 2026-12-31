@@ -54,6 +54,7 @@ final class ElytraFlight {
     private int climbTicks;
     private Firework rocket;
     private Vector lastPos;
+    private long landTime = 20 * 6;             // how long this landing may take before it goes round again
     private int blocked, pushes, rounds, offLevel, heldBefore = -1;
     private double best;                        // closest it got to the goal so far ...
     private long bestAt;                        // ... and when
@@ -580,6 +581,7 @@ final class ElytraFlight {
                         else if ((in || dive) && lineClear(at, spot)) {
                             dropRocket();                                           // no thrust while coming down
                             boosting = false;
+                            landTime = 20 * 6 + (long) (at.distance(spot) * 1.5);   // a dive from high up takes longer
                             set(Phase.LAND);
                             log("ELYTRA " + (in ? "coming down on " : "diving on ") + at(spot));
                         }
@@ -591,14 +593,14 @@ final class ElytraFlight {
         } else {                                                                   // coming down on the spot
             double drop = at.getY() - spot.getY(), off = Math.abs(HeadUtil.wrap((float) (wantYaw - yaw)));
             wantPitch = Math.max(-10, Math.min(87, Math.toDegrees(Math.atan2(drop - 0.2, Math.max(0.1, flat)))));
-            if ((now - phaseAt > 20 * 6 || (flat < 10 && off > 80 && drop < flat * 1.2)) && now >= lookAt) {   // going to miss it: the clear ground right ahead will do
+            if ((now - phaseAt > landTime || (flat < 10 && off > 80 && drop < flat * 1.2)) && now >= lookAt) {   // going to miss it: the clear ground right ahead will do
                 lookAt = now + 10;
                 if (drop > 7 && rounds < 2 && !resting) { rounds++; nearSince = now; set(Phase.CRUISE); steer(p); return; }   // missed it and still high up: goes round again
                 double r = Math.toRadians(yaw), ahead = Math.max(3, drop * 0.8);
                 Location s = clearGround(new Location(w, at.getX() - Math.sin(r) * ahead, spot.getY(), at.getZ() + Math.cos(r) * ahead), 2, at.getY());
                 if (s != null) spot = s;
             }
-            if (now - phaseAt > 20 * 15) { wantPitch = 45; wantYaw = yaw + 8; }        // still up: spirals down where it is
+            if (now - phaseAt > landTime + 20 * 9) { wantPitch = 45; wantYaw = yaw + 8; }        // still up: spirals down where it is
         }
 
         // something in the way?
