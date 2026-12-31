@@ -71,7 +71,7 @@ final class WaterEscape {
         return true;
     }
 
-    private void stop() {
+    void stop() {
         if (active) b.combat().log("WATER: out of the water");
         active = false;
         shore = null;

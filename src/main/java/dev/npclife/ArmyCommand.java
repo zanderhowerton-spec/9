@@ -563,20 +563,31 @@ final class ArmyCommand {
         final int perTick = Math.max(1, pl.getConfig().getInt("army-spawn-per-tick", 4));
         final Set<Integer> ids = new LinkedHashSet<>();
         new BukkitRunnable() {
-            int i = 0;
+            int ticks = 0;
             @Override public void run() {
-                for (int k = 0; k < perTick && i < dead.size(); k++, i++) {
-                    LifeTrait t = dead.get(i);
+                int k = 0;
+                for (java.util.Iterator<LifeTrait> it = dead.iterator(); it.hasNext() && k < perTick;) {
+                    LifeTrait t = it.next();
+                    if (bodyThere(t.getNPC()) && ticks < 60) continue;               // killed only just now: once its body is gone
+                    it.remove();
+                    k++;
+                    if (t.getNPC().isSpawned()) continue;
                     Location at = t.center() != null ? t.center() : t.getNPC().getStoredLocation();
                     if (at != null && t.getNPC().spawn(at)) ids.add(t.getNPC().getId());   // kit is re-applied on spawn
                 }
-                if (i >= dead.size()) {
+                ticks++;
+                if (dead.isEmpty()) {
                     cancel();
                     lc.setSelection(s, new LinkedHashSet<>(ids));
                     LifeCommand.say(s, "Respawned <white>" + ids.size() + "</white> NPC(s) with their kits.");
                 }
             }
         }.runTaskTimer(pl, 1L, 1L);
+    }
+
+    /** Is the body of the one that was killed still lying around? (The server doesn't take a second one with the same id.) */
+    private static boolean bodyThere(NPC n) {
+        try { return Bukkit.getEntity(n.getMinecraftUniqueId()) != null; } catch (LinkageError ex) { return false; }   // (an older Citizens)
     }
 
     private void remove(CommandSender s, String[] a) {

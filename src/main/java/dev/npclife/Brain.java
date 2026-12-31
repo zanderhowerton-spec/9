@@ -255,6 +255,7 @@ final class Brain {
                 if (pe.isValid() && !pe.isDead()) pe.setVelocity(swim);
                 return;
             }
+            if (ride) { water.stop(); escape.abort(pe); }                             // back in the saddle: from here on that's up to the horse
             if (!ride && water.tick(pe, now, fightFar || now - lastNavAt < 200 ? goal : null)) return;   // in a river / lake: get out first
             if (!ride && escape.tick(pe, now, goal, now - lastNavAt < 40 || fightFar)) return;   // boxed in a hole: build / break / wind / pearl out
         }

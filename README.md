@@ -61,6 +61,8 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 - All three go for everybody and are saved in config.yml (`combat.headweb*`, `combat.chamber*`, `combat.torture-chamber*`). With `team=<name>` or `army=<name>` only for those soldiers; saved armies keep it. `default` = as usual again. `/npcx army info <name>` shows them.
 - Riders and soldiers on foot plan their way round ponds, pits, trunks and low branches instead of running to and fro in front of them. Horses get out of the water over a bank one block high, keep off the edge of pits, and look where a jump ends. Whoever still gets into a cave under the march is back with the others after eight seconds.
 - `selected` works wherever `team=`, `army=` and `all` do. Saved armies also keep `nodeaggro`.
+- Fixed: a rider who fell into deep water and got back on his horse stayed where he was for good.
+- Fixed: `/npcx army respawn` within a second of somebody's death said it had brought him back, but he wasn't there.
 - No more "Attempt to teleport removed player" lines in the console when riders are spawned, killed or removed.
 
 ## New in 0.9.30
