@@ -28,7 +28,11 @@ final class ElytraFlight {
     private enum Phase { OFF, PREP, JUMP, CRUISE, LAND, SMASH, DOWN }
 
     /** A place in the air that moves, and that it keeps to exactly: its slot in a formation, a figure of an air show. Null = it's over. */
-    interface Rail { Vector at(double tick); }
+    interface Rail {
+        Vector at(double tick);
+        /** It leads right down to the ground on purpose: only what really stands in the way counts, not the ground ahead. */
+        default boolean down() { return false; }
+    }
 
     private final Brain b;
     final Random rng = new Random();
@@ -1100,7 +1104,7 @@ final class ElytraFlight {
             locked = true;
         }
         double look = 3 + fast * 5;
-        if (d > 26 || blocked > 5 || ((now & 1) == 0 && fast > 0.1 && clear(p, yawOf(step.getX(), step.getZ()), Math.toDegrees(-Math.asin(step.getY() / fast)), look) < look)) { locked = false; lockAgain = now + 30; return false; }
+        if (d > 26 || blocked > 5 || (rail.down() ? wall(at.getWorld()) : (now & 1) == 0 && fast > 0.1 && clear(p, yawOf(step.getX(), step.getZ()), Math.toDegrees(-Math.asin(step.getY() / fast)), look) < look)) { locked = false; lockAgain = now + 30; return false; }
         Vector v = step.add(limit(off.multiply(0.14), 0.45)), is = dir(yaw, pitch).multiply(speed);
         v = is.add(limit(v.subtract(is), 0.17));
         speed = v.length();
@@ -1113,6 +1117,19 @@ final class ElytraFlight {
         steer(p);
         if (boosting) trail(p, at);
         smoke(p, at);
+        return true;
+    }
+    private boolean wall(World w) {
+        for (int k = 2; k <= 14; k += 4) { Vector q = rail.at(now + k); if (q != null && !w.getBlockAt(q.getBlockX(), (int) Math.floor(q.getY() + 0.2), q.getBlockZ()).isPassable()) return true; }
+        return false;
+    }
+
+    /** Out of the sky and onto its feet, right here. */
+    boolean alight() {
+        if (!active() || phase == Phase.DOWN || phase == Phase.SMASH || phase == Phase.PREP || !(b.body() instanceof Player p)) return false;
+        plain();
+        landing = true; order = null; redo = null; goal = p.getLocation(); chase = null; ring = null; stay = false;
+        touchDown(p);
         return true;
     }
     boolean quiet;                              // no rockets while it's in its place

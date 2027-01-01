@@ -182,7 +182,7 @@ final class LifeCommand implements TabExecutor {
         boolean on = List.of("on", "yes", "true").contains(a[1].toLowerCase(Locale.ROOT));
         pl.getConfig().set("clean-screen", on);
         pl.saveConfig();
-        for (LifeTrait t : pl.brains().all()) Looks.tag(t, on ? "off" : "on");
+        for (NPC n : net.citizensnpcs.api.CitizensAPI.getNPCRegistry()) if (n.hasTrait(LifeTrait.class)) { LifeTrait t = n.getOrAddTrait(LifeTrait.class); Looks.tag(t, on ? "off" : t.opt("tags") != null ? t.opt("tags") : "on"); }   // (the dead ones too)
         say(s, on ? "Clean screen: no name tags on NPCs, nobody \"left the game\", no messages from guards." : "Name tags and messages are back.");
     }
 
@@ -205,7 +205,7 @@ final class LifeCommand implements TabExecutor {
                 "army route ... | army march <route|here|x y z> ... | army speech [seconds]   <gray>- march the army, give speeches</gray>",
                 "battle start <team|army> <team|army> [countdown=5] [rounds=3] [king=yes] [length=180] [lineup=yes|no] [width=20] [distance=50] [time=300] | battle again | reset | stop | report   <gray>- both line up, countdown, horn, charge, bars, a winner</gray>",
                 "boss [name] [health=300] [size=2.5] [damage=1.5] [color=purple] | boss off   <gray>- the selected NPC becomes a giant with a health bar on top of the screen</gray>",
-                "duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [then=battle] | duel stop   <gray>- two champions, everybody else in a ring round them</gray>",
+                "duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [length=60] [then=battle] | duel stop   <gray>- two champions, everybody else in a ring round them</gray>",
                 "scene save <name> | scene reset [name] | scene list | delete   <gray>- everybody back to where he stood, alive, for another take</gray>",
                 "pose salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none [seconds=..] | say <text> | chat <text>   <gray>- for the selected NPCs</gray>",
                 "clean on|off   <gray>- no name tags, no \"left the game\" while you record</gray>",

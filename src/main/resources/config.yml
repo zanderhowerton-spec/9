@@ -167,6 +167,9 @@ battle:
   length: 180                 # if it drags on, the soldiers' hits slowly get harder, so that it's decided after about so many seconds.
                               # 0 = it takes as long as it takes. Hits on and by real players are always normal
 
+duel:
+  length: 60                  # the same for a duel between two soldiers (/npcx duel). 0 = as long as it takes
+
 # ---- the fallen (/npcx army bodies) ----
 bodies:
   seconds: 0                  # soldiers stay lying where they died for this long. 0 = off

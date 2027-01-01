@@ -93,7 +93,7 @@ final class CombatListener implements Listener {
             String dt = tm.teamOf(damager), vt = tm.teamOf(e.getEntity());
             if (dt != null && dt.equalsIgnoreCase(vt)) { e.setCancelled(true); return; }
         }
-        double force = NPCLifePlugin.get().battle().force(damager, e.getEntity()) * (attacker == null ? 1 : BossManager.might(attacker.t));   // (a battle that drags on; a boss)
+        double force = NPCLifePlugin.get().battle().force(damager, e.getEntity()) * NPCLifePlugin.get().duels().force(damager, e.getEntity()) * (attacker == null ? 1 : BossManager.might(attacker.t));   // (a battle that drags on; a boss)
         if (force != 1) e.setDamage(e.getDamage() * force);
         Combat victim = Combat.of(e.getEntity());
         if (victim != null) {

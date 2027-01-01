@@ -117,7 +117,7 @@ final class AmbushManager {
         if (ts.isEmpty()) return;
         for (LifeTrait t : ts) if (t.getNPC().isSpawned()) { SquadManager.horn(t.getNPC().getEntity().getLocation(), 1); break; }
         Player p = x.starter == null ? null : Bukkit.getPlayer(x.starter);
-        if (p != null && by != null) LifeCommand.say(p, "Ambush! <white>" + org.bukkit.ChatColor.stripColor(by.getName()) + "</white> walked into it.");
+        if (p != null && by != null) { boolean own = ts.stream().anyMatch(t -> t.getNPC().isSpawned() && t.getNPC().getEntity() == by); String who = "<white>" + org.bukkit.ChatColor.stripColor(by.getName()) + "</white>"; LifeCommand.say(p, own ? "The ambush is over: " + who + " was found." : "Ambush! " + who + " walked into it."); }
         if (foes.isEmpty()) return;
         for (LifeTrait t : ts) {
             if (!t.getNPC().isSpawned()) continue;

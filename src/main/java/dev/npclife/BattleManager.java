@@ -175,7 +175,12 @@ final class BattleManager {
                 if (plugin.lineup().of(sd[i].soldiers).size() == 1 && !own) { b.line[i] = plugin.lineup().of(sd[i].soldiers).get(0); continue; }   // they stand in line already: as they are
                 if (!sd[i].soldiers.isEmpty()) b.line[i] = plugin.lineup().form(b.starter, sd[i].soldiers, f, face, width, 0, sd[1 - i].name, () -> { });
             }
-        } else for (Side x : sd) for (LifeTrait t : x.soldiers) t.brain().combat().suppressed = true;      // nobody starts before the signal
+        } else {
+            List<LifeTrait> off = new ArrayList<>(both(b));
+            off.removeIf(t -> !plugin.busy(t) || plugin.lineup().has(t));             // (whoever stands in line stays there)
+            plugin.release(off, null);
+            for (LifeTrait t : both(b)) t.brain().combat().suppressed = true;          // nobody starts before the signal
+        }
         run();
         LifeCommand.say(s, "<white>" + nice(sd[0].name) + "</white> (" + sd[0].began + ") against <white>" + nice(sd[1].name) + "</white> (" + sd[1].began + ")" + (rounds > 1 ? ", best of " + rounds : "") + (lines ? ". They line up, then it starts." : ".") + " <gray>/npcx battle stop</gray>");
     }
@@ -324,6 +329,10 @@ final class BattleManager {
         if (foes.isEmpty()) return;
         Location at = t.getNPC().getEntity().getLocation();
         foes.sort(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(at)));
+        if (b.kings && rng.nextDouble() < 0.3) {                                     // some are after the king
+            LifeTrait k = (b.side[0].soldiers.contains(t) ? b.side[1] : b.side[0]).king;
+            if (k != null && k.getNPC().isSpawned()) { t.brain().combat().chargeAt(k.getNPC().getEntity()); return; }
+        }
         t.brain().combat().chargeAt(foes.get(rng.nextInt(Math.min(4, foes.size()))));
     }
 

@@ -47,6 +47,7 @@ final class DuelManager {
         Stage stage = Stage.PLACE;
         long since;
         boolean then;
+        double length;                                                               // about how long it may take (seconds)
         String[] group = new String[2];
         LineupManager.Line line;
         final Map<Integer, Boolean> was = new LinkedHashMap<>();
@@ -62,16 +63,16 @@ final class DuelManager {
     private static LifeTrait trait(Entity e) { NPC n = CitizensAPI.getNPCRegistry().getNPC(e); return n != null && n.hasTrait(LifeTrait.class) ? n.getOrAddTrait(LifeTrait.class) : null; }
     private static String plain(Entity e) { return org.bukkit.ChatColor.stripColor(e.getName()); }
 
-    static final String USAGE = "/npcx duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [then=battle]   |   duel stop";
+    static final String USAGE = "/npcx duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [length=60] [then=battle]   |   duel stop";
 
     void command(CommandSender s, String[] a, ArmyCommand army) {
         if (a.length == 2 && List.of("stop", "off", "end").contains(a[1].toLowerCase(Locale.ROOT))) { int n = duels.size(); for (Duel d : new ArrayList<>(duels)) end(d); LifeCommand.say(s, n > 0 ? "The duel is called off." : "There's no duel going on."); return; }
         if (a.length < 3 || a[1].contains("=") || a[2].contains("=")) { LifeCommand.err(s, USAGE); return; }
         Map<String, String> opt = ArmyCommand.options(a, 3);
-        for (String k : opt.keySet()) if (!List.of("ring", "countdown", "then").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
+        for (String k : opt.keySet()) if (!List.of("ring", "countdown", "then", "length").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
         Duel d = new Duel();
         d.starter = s instanceof Player p ? p.getUniqueId() : null;
-        try { d.count = d.left = (int) Math.max(0, Math.min(30, Double.parseDouble(opt.getOrDefault("countdown", "3")))); } catch (NumberFormatException ex) { LifeCommand.err(s, "countdown= must be a number."); return; }
+        try { d.count = d.left = (int) Math.max(0, Math.min(30, Double.parseDouble(opt.getOrDefault("countdown", "3")))); d.length = opt.containsKey("length") ? Math.max(0, Math.min(3600, Double.parseDouble(opt.get("length")))) : plugin.getConfig().getDouble("duel.length", 60); } catch (NumberFormatException ex) { LifeCommand.err(s, "countdown= and length= must be numbers."); return; }
         d.then = opt.getOrDefault("then", "").equalsIgnoreCase("battle");
         for (int i = 0; i < 2; i++) {
             String who = a[1 + i];
@@ -227,6 +228,16 @@ final class DuelManager {
         duels.remove(d);
         for (LifeTrait t : d.who) { if (t != null) { t.brain().combat().duel = null; t.brain().combat().suppressed = false; if (d.stage != Stage.PLACE) { t.brain().combat().revengeUntil = 0; t.brain().combat().dropTarget(); } } }
         if (d.line != null) plugin.lineup().release(new ArrayList<>(d.line.pool));
+    }
+
+    /** How much harder that hit is than usual: a duel between two soldiers that drags on comes to its end. */
+    double force(Entity by, Entity to) {
+        for (Duel d : duels) {
+            if (d.stage != Stage.FIGHT || d.length <= 0 || d.who[0] == null || d.who[1] == null || !(d.man[0] == by && d.man[1] == to || d.man[1] == by && d.man[0] == to)) continue;
+            double late = (now() - d.since) / 20.0 - d.length * 0.4;
+            return late <= 0 ? 1 : Math.min(8, 1 + late * 3 / d.length);
+        }
+        return 1;
     }
 
     void stopAll() { for (Duel d : new ArrayList<>(duels)) end(d); if (task != null) { task.cancel(); task = null; } }

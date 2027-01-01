@@ -326,6 +326,9 @@ final class ArmyCommand {
             if (t.combatMode() != null) m.put("combat", t.combatMode());
             if (t.ownNoDeaggro() != null) m.put("nodeaggro", t.ownNoDeaggro());
             for (String k : LifeTrait.TRAPS) if (t.ownTrap(k) != null) m.put("trap-" + k, t.ownTrap(k));
+            Map<String, String> own = new java.util.TreeMap<>(t.opts());
+            own.remove("duty");                                                  // (his guard duty belongs to a place)
+            if (!own.isEmpty()) m.put("looks", own);
             for (String g : new String[]{t.team(), t.armyName()})
                 if (g != null && n.getUniqueId().equals(pl.teams().leaderOf(g))) m.put("leader-of", g);
             Location l = n.isSpawned() ? n.getEntity().getLocation() : n.getStoredLocation();
@@ -452,6 +455,11 @@ final class ArmyCommand {
                     if (m.get("combat") != null) t.setCombatMode(String.valueOf(m.get("combat")));
                     if (m.get("nodeaggro") instanceof Boolean nd) t.setNoDeaggro(nd);
                     for (String trap : LifeTrait.TRAPS) if (m.get("trap-" + trap) instanceof Number n) t.setTrap(trap, n.doubleValue());
+                    if (m.get("looks") instanceof Map<?, ?> own) {
+                        for (Map.Entry<?, ?> e : own.entrySet()) t.setOpt(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+                        if (t.opt("glow") != null) Looks.glow(t, t.opt("glow"));
+                        if (t.opt("tags") != null) Looks.tag(t, t.opt("tags"));
+                    }
                     if (m.get("type") != null) t.setType(String.valueOf(m.get("type")));
                     if (m.get("horse") != null) t.setMount(MountSpec.load(String.valueOf(m.get("horse"))), true);
                     npc.setProtected(!vulnerable);
@@ -1391,7 +1399,7 @@ final class ArmyCommand {
         }
         for (LifeTrait t : ts) switch (what) {
             case "glow" -> Looks.glow(t, off ? null : v);
-            case "nametags" -> Looks.tag(t, v);
+            case "nametags" -> { t.setOpt("tags", v.equals("on") ? null : v); Looks.tag(t, v); }
             case "size" -> { t.setOpt("size", off || Double.parseDouble(v) == 1 ? null : v); Looks.dress(t); }
             case "uniform" -> { t.setOpt("uniform", off ? null : pieces == null ? v : v + "," + pieces); Looks.dress(t); }
             default -> { t.setOpt("banner", off ? null : v); Looks.dress(t); }
@@ -1881,7 +1889,7 @@ final class ArmyCommand {
                 if (a.length == 2) out.addAll(List.of("start", "again", "reset", "stop", "report"));
                 else if (a[1].equalsIgnoreCase("start")) { if (a.length <= 4) out.addAll(groups); else out.addAll(List.of("countdown=5", "rounds=3", "length=120", "king=yes", "lineup=no", "width=20", "distance=50", "time=300")); }
             }
-            case "duel" -> { if (a.length <= 3) { out.addAll(groups); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); if (a.length == 2) out.add("stop"); } else out.addAll(List.of("ring=no", "countdown=3", "then=battle")); }
+            case "duel" -> { if (a.length <= 3) { out.addAll(groups); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); if (a.length == 2) out.add("stop"); } else out.addAll(List.of("ring=no", "countdown=3", "length=60", "then=battle")); }
             case "scene" -> {
                 if (a.length == 2) out.addAll(List.of("save", "reset", "list", "delete"));
                 else if (a.length == 3 && !a[1].equalsIgnoreCase("save")) out.addAll(pl.scenes().names());

@@ -106,7 +106,10 @@ final class DropManager {
             Man m = new Man(t, at);
             final double gy = g.getY(), sy = at.getY(), cx = g.getX(), cz = g.getZ();
             final long t0 = d.began + 3;
-            m.rail = tick -> path(tick - t0, cx, gy, cz, sy, a0, top, r0, rr);
+            m.rail = new ElytraFlight.Rail() {
+                @Override public Vector at(double tick) { return path(tick - t0, cx, gy, cz, sy, a0, top, r0, rr); }
+                @Override public boolean down() { return true; }
+            };
             m.since = d.began;
             d.men.add(m);
             Color col = trail.equals("off") || trail.equals("none") ? null : trail.equals("rainbow") ? Color.fromRGB(java.awt.Color.HSBtoRGB((float) i / n, 0.85f, 1f) & 0xFFFFFF) : trail.equals("team") || Paint.of(trail) == null ? plugin.teams().paint(t.team() != null ? t.team() : t.armyName()).color : Paint.of(trail).color;
@@ -136,7 +139,7 @@ final class DropManager {
         double t1 = (V - V0) / A, f = u < t1 ? V0 * u + A * u * u / 2 : V0 * t1 + A * t1 * t1 / 2 + V * (u - t1), low = fallTime(top - LOW), a = a0 + TURN * u;
         if (u < low) return new Vector(cx + Math.cos(a) * r0, gy + top - f, cz + Math.sin(a) * r0);
         double q = u - low, over = gy + LOW - sy, tt = 2 * (over - 0.7) / (V + END);
-        if (q >= tt - 2) return null;                                                // nearly on the ground: the rest he does himself
+        if (q >= tt - 1) return null;                                                // nearly on the ground: the rest he does himself
         double k = q / tt, y = sy + over - V * q + (V - END) / (2 * tt) * q * q, r = r0 + (rr - r0) * k * k * (3 - 2 * k) ;
         return new Vector(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r);
     }
@@ -150,7 +153,11 @@ final class DropManager {
                 if (!m.t.getNPC().isSpawned()) { if (!m.t.awayBriefly()) m.stage = 3; continue; }
                 ElytraFlight f = m.t.brain().flight;
                 alive++;
-                if (m.stage == 0 && now - d.began > 4 && !f.riding()) { m.stage = 1; m.since = now; if (f.active()) f.perch(m.slot); }
+                if (m.stage == 0 && now - d.began > 4 && !f.riding()) {                // right above his place: down; somewhere else (a tree was in the way): flies there
+                    m.stage = 1; m.since = now;
+                    Location at = m.t.getNPC().getEntity().getLocation();
+                    if (f.active() && !(Mount.flat(at, m.slot) < 3.5 && at.getY() - m.slot.getY() < 3 && f.alight())) f.perch(m.slot);
+                }
                 else if (m.stage == 1 && (!f.active() || now - m.since > 20 * 12)) { m.stage = 2; m.since = now; landed(d, m); }
                 if (m.stage >= 2) down++;
             }

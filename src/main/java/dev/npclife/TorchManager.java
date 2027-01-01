@@ -94,7 +94,7 @@ final class TorchManager {
             Brain br = b.t.brain();
             boolean busy = br.combat().engaged() || br.flight.active() || p.isHandRaised();
             if (busy) { lower(b.t); b.calm = now; continue; }
-            if (!b.up || !Props.is(p.getInventory().getItemInOffHand())) { if (now - b.calm > 50 + rng.nextInt(30)) raise(b); continue; }
+            if (!b.up || !Props.is(p.getInventory().getItemInOffHand())) { if (now - b.calm > 30 + rng.nextInt(30)) raise(b); continue; }
             Block at = p.getEyeLocation().getBlock();
             if (!at.getType().isAir()) continue;
             if (at.getLightFromSky() > 11 && at.getWorld().isDayTime()) continue;     // nobody would see it
