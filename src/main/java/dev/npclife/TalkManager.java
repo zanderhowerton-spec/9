@@ -18,7 +18,7 @@ import java.util.List;
 
 /** Speech bubbles: what somebody says appears over his head, letter by letter, and goes with him. */
 final class TalkManager {
-    private static final class Bubble { final LifeTrait who; final String text; final boolean loud; Entity on; TextDisplay box; int shown, body; long until; Bubble(LifeTrait who, String text, boolean loud) { this.who = who; this.text = text; this.loud = loud; } }
+    private static final class Bubble { net.kyori.adventure.text.format.TextColor sign; final LifeTrait who; final String text; final boolean loud; Entity on; TextDisplay box; int shown, body; long until; Bubble(LifeTrait who, String text, boolean loud) { this.who = who; this.text = text; this.loud = loud; } }
 
     private final NPCLifePlugin plugin;
     private final List<Bubble> bubbles = new ArrayList<>();
@@ -39,6 +39,17 @@ final class TalkManager {
         return true;
     }
 
+    /** A sign over his head that stays there, in that colour: a king's crown. Null = away with it. */
+    void sign(LifeTrait t, String text, net.kyori.adventure.text.format.TextColor c) {
+        for (Bubble b : new ArrayList<>(bubbles)) if (b.who == t && b.sign != null) close(b);
+        if (text == null || !t.getNPC().isSpawned()) return;
+        Bubble b = new Bubble(t, text, true);
+        b.sign = c; b.shown = text.length(); b.until = Long.MAX_VALUE;
+        if (!open(b)) return;
+        bubbles.add(b);
+        if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 1L, 1L);
+    }
+
     private boolean open(Bubble b) {
         b.on = b.who.getNPC().getEntity();
         b.body = b.who.bodies();
@@ -50,14 +61,14 @@ final class TalkManager {
             d.setShadowed(b.loud);
             d.setSeeThrough(false);
             d.setBrightness(new Display.Brightness(15, 15));
-            float k = b.loud ? 1.35f : 0.95f;
+            float k = b.sign != null ? 2.4f : b.loud ? 1.35f : 0.95f;
             d.setTransformation(new Transformation(new Vector3f(0, 0.62f, 0), new AxisAngle4f(), new Vector3f(k, k, k), new AxisAngle4f()));
             write(b, d);
         });
         return b.on.addPassenger(b.box);
     }
 
-    private static void write(Bubble b, TextDisplay d) { d.text(Component.text(" " + b.text.substring(0, Math.min(b.text.length(), b.shown)) + " ", b.loud ? NamedTextColor.WHITE : NamedTextColor.BLACK)); }
+    private static void write(Bubble b, TextDisplay d) { d.text(Component.text(" " + b.text.substring(0, Math.min(b.text.length(), b.shown)) + " ", b.sign != null ? b.sign : b.loud ? NamedTextColor.WHITE : NamedTextColor.BLACK)); }
 
     private void step() {
         long now = plugin.brains().now();
@@ -76,6 +87,6 @@ final class TalkManager {
     }
 
     private void close(Bubble b) { if (b.box != null && b.box.isValid()) b.box.remove(); bubbles.remove(b); }
-    void hush(LifeTrait t) { for (Bubble b : new ArrayList<>(bubbles)) if (b.who == t) close(b); }
+    void hush(LifeTrait t) { for (Bubble b : new ArrayList<>(bubbles)) if (b.who == t && b.sign == null) close(b); }
     void stopAll() { for (Bubble b : new ArrayList<>(bubbles)) close(b); if (task != null) { task.cancel(); task = null; } }
 }

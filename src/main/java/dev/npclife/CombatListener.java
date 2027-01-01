@@ -88,11 +88,13 @@ final class CombatListener implements Listener {
         Combat attacker = Combat.of(damager);
         if (attacker != null && e.getDamager() == damager && !Los.clearForAttack(damager, e.getEntity())) { e.setCancelled(true); return; }   // not through webs / blocks
         if (attacker != null && e.getDamager() == damager && e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                && !attacker.brain.mount.lancing() && !attacker.brain.flight.strike.lancing() && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you (a lance is aimed by the game itself)
+                && !BossManager.slamming && !attacker.brain.mount.lancing() && !attacker.brain.flight.strike.lancing() && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you (a lance is aimed by the game itself)
         if (attacker != null && !Combat.cfgB("friendly-fire", false)) {          // army never hurts its own team
             String dt = tm.teamOf(damager), vt = tm.teamOf(e.getEntity());
             if (dt != null && dt.equalsIgnoreCase(vt)) { e.setCancelled(true); return; }
         }
+        double force = NPCLifePlugin.get().battle().force(damager, e.getEntity()) * (attacker == null ? 1 : BossManager.might(attacker.t));   // (a battle that drags on; a boss)
+        if (force != 1) e.setDamage(e.getDamage() * force);
         Combat victim = Combat.of(e.getEntity());
         if (victim != null) {
             if (victim.shieldAbsorbs(damager, e)) { e.setCancelled(true); return; }
@@ -111,7 +113,7 @@ final class CombatListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onAnyDeath(org.bukkit.event.entity.EntityDeathEvent e) { NPCLifePlugin.get().battle().died(e.getEntity()); }
+    public void onAnyDeath(org.bukkit.event.entity.EntityDeathEvent e) { if (!Combat.isNpc(e.getEntity())) NPCLifePlugin.get().battle().died(e.getEntity(), null); }   // (soldiers: NPCLifePlugin.onNpcDeath)
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onItem(org.bukkit.event.entity.ItemSpawnEvent e) { SceneManager.dropped(e.getEntity()); }

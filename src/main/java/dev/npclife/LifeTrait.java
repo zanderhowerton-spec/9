@@ -71,7 +71,7 @@ public class LifeTrait extends Trait {
     void setCombatMode(String m) { this.combatMode = m; }
     private Boolean noDeaggro;                   // null = use combat.no-deaggro from config
     /** Never backs off, never gives up a chase. */
-    boolean noDeaggro() { return noDeaggro != null ? noDeaggro : NPCLifePlugin.get().getConfig().getBoolean("combat.no-deaggro", false); }
+    boolean noDeaggro() { return BossManager.is(this) || (noDeaggro != null ? noDeaggro : NPCLifePlugin.get().getConfig().getBoolean("combat.no-deaggro", false)); }
     void setNoDeaggro(Boolean v) { this.noDeaggro = v; }
     Boolean ownNoDeaggro() { return noDeaggro; }
     private final Map<String, Double> traps = new HashMap<>();   // its own settings (0-1); none = the ones in config.yml

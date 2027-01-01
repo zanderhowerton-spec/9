@@ -677,6 +677,31 @@ final class ElytraFlight {
     }
     private long letFall;
 
+    /** Begins high up in the sky: wings open at once, head down, along that path. */
+    boolean plunge(Rail r) {
+        if (!(b.body() instanceof Player p) || p.isDead() || !b.isFlyer() || p.isInsideVehicle() || frozen() || r.at(now()) == null) return false;
+        if (active()) abort();
+        ElytraGear.ensure(p); ElytraGear.refill(p);
+        if (!ElytraGear.wearElytra(p)) return false;
+        long n = now();
+        Location at = p.getLocation();
+        pending = null; order = null; orderGoal = null; redo = null;
+        fresh(at, n);
+        plain();
+        heldBefore = p.getInventory().getHeldItemSlot();
+        yaw = at.getYaw(); pitch = 70; speed = 0.4;
+        airSince = n - climbTicks;
+        rocketAt = n + 300;
+        chase = null; ring = null; stay = true; stayY = at.getY(); resting = false; settle = false; landing = false;
+        rail = r; locked = true; lockAgain = 0;
+        set(Phase.CRUISE);
+        b.launched(20);
+        p.setGliding(true);
+        steer(p);
+        log("ELYTRA jumps out of the sky at " + at(at));
+        return true;
+    }
+
     /** Room to climb out: free straight up, and at a slant in at least one direction. */
     private static boolean openSky(Player p) {
         World w = p.getWorld();

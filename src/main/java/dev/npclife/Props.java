@@ -21,6 +21,7 @@ final class Props {
     private static NamespacedKey key() { return new NamespacedKey(NPCLifePlugin.get(), "prop"); }
 
     static boolean is(ItemStack it) { return !Gear.isAir(it) && it.hasItemMeta() && it.getItemMeta().getPersistentDataContainer().has(key(), PersistentDataType.BYTE); }
+    static void mark(ItemStack it) { var m = it.getItemMeta(); m.getPersistentDataContainer().set(key(), PersistentDataType.BYTE, (byte) 1); it.setItemMeta(m); }
     static boolean has(LifeTrait t) { return hands.containsKey(t.getNPC().getId()); }
 
     /** What he really holds right now. */
@@ -36,9 +37,7 @@ final class Props {
         Real had = hands.get(id);
         if (had != null && (had.slot != slot || !is(inv.getItem(slot)))) { take(t); had = null; slot = inv.getHeldItemSlot(); }
         if (had == null) { ItemStack now = inv.getItem(slot); hands.put(id, new Real(t, slot, Gear.isAir(now) ? null : now.clone())); }
-        var m = it.getItemMeta();
-        m.getPersistentDataContainer().set(key(), PersistentDataType.BYTE, (byte) 1);
-        it.setItemMeta(m);
+        mark(it);
         inv.setItem(slot, it);
         return true;
     }

@@ -77,6 +77,9 @@ final class ArmyCommand {
                 case "trail", "smoke" -> option(s, a, "trail");
                 case "volley", "mimic", "copy", "celebrate", "party", "bow", "salute", "warcry", "battlecry", "roar", "chant", "shout", "wall", "shieldwall", "advance", "write", "spell" -> pl.show().command(s, a, this);
                 case "pose" -> lc.pose(s, a, 2, this);
+                case "torches", "torch", "lanterns" -> pl.torches().command(s, a, this);
+                case "ambush", "trap" -> pl.ambush().command(s, a, this);
+                case "drop", "paradrop", "skydive" -> pl.drop().command(s, a, this);
                 case "glow", "nametags", "nametag", "tags", "size", "scale", "uniform", "banner", "banners", "flag" -> look(s, a);
                 case "hearts" -> hearts(s, a);
                 case "bodies", "corpses" -> bodies(s, a);
@@ -113,6 +116,9 @@ final class ArmyCommand {
                 "army attack [enemyTeam|enemyArmy|player] [team=..|army=..|all]   <gray>- line-ups charge rank by rank, vultures come down on them</gray>",
                 "army vultures <enemyTeam|enemyArmy|player> [radius=18] [height=25] [team=..|army=..|all] | army vultures stop   <gray>- elytra soldiers circle over them until you say attack</gray>",
                 "army volley <enemy|here|x y z> [waves=3] [pause=2] [fire=yes] [spread=2.5] [team=..|army=..|all] | army volley stop   <gray>- everyone draws, holds and lets go together (here = where you look)</gray>",
+                "army ambush [<enemy>] [distance=10] [pose=lie|crouch] [team=..|army=..|all] | army ambush now|stop   <gray>- they lie down and wait, then jump at whoever comes close</gray>",
+                "army drop [here|<x y z>|<player>|<enemy>] [height=140] [radius=7] [trail=team] [team=..|army=..|all]   <gray>- elytra soldiers dive out of the sky and land in a ring</gray>",
+                "army torches on|off|soul|lantern|redstone|candle [share=50%] [team=..|army=..|all]   <gray>- at night: the light goes with them</gray>",
                 "army wall [blocks] [speed=slow|normal] [shields=yes|no] [team=..|army=..|all] | army wall stop   <gray>- a line-up walks forward in step, shields up</gray>",
                 "army warcry [text] | army chant <text> | army salute [seconds] | army bow [seconds] | army celebrate [seconds] [fireworks=no]   [team=..|army=..|all]",
                 "army mimic on|off [move=no] [team=..|army=..|all]   <gray>- they do everything you do</gray>",
@@ -1873,7 +1879,7 @@ final class ArmyCommand {
         switch (sub) {
             case "battle" -> {
                 if (a.length == 2) out.addAll(List.of("start", "again", "reset", "stop", "report"));
-                else if (a[1].equalsIgnoreCase("start")) { if (a.length <= 4) out.addAll(groups); else out.addAll(List.of("countdown=5", "rounds=3", "lineup=no", "width=20", "distance=50", "time=300")); }
+                else if (a[1].equalsIgnoreCase("start")) { if (a.length <= 4) out.addAll(groups); else out.addAll(List.of("countdown=5", "rounds=3", "length=120", "king=yes", "lineup=no", "width=20", "distance=50", "time=300")); }
             }
             case "duel" -> { if (a.length <= 3) { out.addAll(groups); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); if (a.length == 2) out.add("stop"); } else out.addAll(List.of("ring=no", "countdown=3", "then=battle")); }
             case "scene" -> {
@@ -1883,6 +1889,7 @@ final class ArmyCommand {
             }
             case "pose" -> { if (a.length == 2) out.addAll(Poses.NAMES); else out.add("seconds=4"); }
             case "clean" -> out.addAll(List.of("on", "off"));
+            case "boss" -> { if (a.length == 2) out.add("off"); out.addAll(List.of("health=300", "size=2.5", "damage=1.5", "color=purple")); }
             default -> { }
         }
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
@@ -1906,6 +1913,9 @@ final class ArmyCommand {
             case "trail", "smoke" -> { if (first) { out.addAll(List.of("off", "team", "rainbow", "default")); out.addAll(Paint.names()); } out.add("all"); }
             case "airstyle" -> { if (first) { out.addAll(AirStrike.STYLES); out.add("default"); } out.add("all"); }
             case "volley" -> { if (first) { out.addAll(List.of("here", "stop")); out.addAll(foes); } else out.addAll(List.of("waves=3", "pause=2", "fire=yes", "spread=2.5", "all")); }
+            case "torches" -> { if (first) { out.addAll(List.of("on", "off")); out.addAll(TorchManager.KINDS); } out.addAll(List.of("share=50%", "all")); }
+            case "ambush" -> { if (first) { out.addAll(List.of("now", "stop")); out.addAll(foes); } out.addAll(List.of("distance=10", "pose=crouch", "all")); }
+            case "drop" -> { if (first) { out.add("here"); out.addAll(foes); } out.addAll(List.of("height=140", "radius=7", "trail=rainbow", "all")); }
             case "mimic" -> { if (first) out.addAll(List.of("on", "off")); out.addAll(List.of("move=no", "all")); }
             case "celebrate" -> out.addAll(List.of("10", "fireworks=no", "all"));
             case "salute", "bow", "warcry", "chant", "write" -> out.add("all");
@@ -1925,7 +1935,7 @@ final class ArmyCommand {
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
         if (a.length >= 3) tabAir(a, out);
-        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "volley", "wall", "warcry", "chant", "salute", "bow", "celebrate", "mimic", "write", "pose", "glow", "uniform", "banner", "size", "nametags", "hearts", "bodies", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
+        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "volley", "ambush", "drop", "torches", "wall", "warcry", "chant", "salute", "bow", "celebrate", "mimic", "write", "pose", "glow", "uniform", "banner", "size", "nametags", "hearts", "bodies", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }

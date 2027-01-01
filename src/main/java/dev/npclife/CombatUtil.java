@@ -176,6 +176,7 @@ final class CombatUtil {
      * they need a quick 4 HP, and don't waste anything; beginners just grab the strongest thing they have.
      */
     private int healSlot() {
+        if (BossManager.is(c.t)) return -1;                                      // a boss doesn't stop to eat
         PlayerInventory inv = inv();
         int pot = Gear.findSlot(inv, it -> it.getType() == Material.SPLASH_POTION && healValue(it) > 0);       // splash potions first,
         if (pot < 0) pot = Gear.findSlot(inv, it -> it.getType() == Material.POTION && healValue(it) > 0);       // drinkable ones when they run out
@@ -405,6 +406,7 @@ final class CombatUtil {
         offhandNext = now + 10 + c.rng.nextInt(6);
         PlayerInventory inv = inv();
         ItemStack off = inv.getItemInOffHand();
+        if (Props.is(off)) return;                                               // a torch: TorchManager puts it away
         boolean haveTotem = off.getType() == Material.TOTEM_OF_UNDYING || Gear.findSlot(inv, Material.TOTEM_OF_UNDYING) >= 0;
         boolean haveShield = off.getType() == Material.SHIELD || Gear.findSlot(inv, Material.SHIELD) >= 0;
         if (!haveTotem && !haveShield) return;
@@ -660,7 +662,7 @@ final class CombatUtil {
         if (web.getType() != Material.COBWEB) return;
         if (sword) web.getWorld().playEffect(web.getLocation(), org.bukkit.Effect.STEP_SOUND, Material.COBWEB);
         web.setType(Material.AIR);
-        if (Combat.cfgB("web-drops-string", true)) web.getWorld().dropItemNaturally(web.getLocation().add(0.5, 0.5, 0.5), new ItemStack(Material.STRING, 1));
+        if (Combat.cfgB("web-drops-string", true)) SceneManager.mark(web.getWorld().dropItemNaturally(web.getLocation().add(0.5, 0.5, 0.5), new ItemStack(Material.STRING, 1)));
     }
 
     static boolean touchesWater(Block b) {

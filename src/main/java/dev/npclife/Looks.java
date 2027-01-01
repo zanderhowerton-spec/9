@@ -44,6 +44,7 @@ final class Looks {
         NPC n = t.getNPC();
         if (!n.isSpawned() || !(n.getEntity() instanceof Player p)) return;
         size(t, p);
+        BossManager.dress(t, p);
         uniform(t, p);
         banner(t, p);
     }
@@ -60,6 +61,14 @@ final class Looks {
 
     /** on, off or hover (only when you look right at them). */
     static void tag(LifeTrait t, String v) { MetaUtil.set(t.getNPC(), "NAMEPLATE_VISIBLE", v.equals("hover") ? "hover" : (Object) v.equals("on")); }
+
+    private static final java.util.Map<Integer, Object> hidden = new java.util.HashMap<>();
+    /** For as long as he hides: no name over his head; afterwards it's as it was. */
+    static void hideTag(LifeTrait t, boolean on) {
+        int id = t.getNPC().getId();
+        if (on) { if (!hidden.containsKey(id)) { hidden.put(id, MetaUtil.get(t.getNPC(), "NAMEPLATE_VISIBLE", true)); MetaUtil.set(t.getNPC(), "NAMEPLATE_VISIBLE", false); } }
+        else if (hidden.containsKey(id)) MetaUtil.set(t.getNPC(), "NAMEPLATE_VISIBLE", hidden.remove(id));
+    }
 
     // ------------------------------------------------------------------ size
     static double scale(LifeTrait t) { String s = t.opt("size"); if (s == null) return 1; try { return Math.max(0.2, Math.min(8, Double.parseDouble(s))); } catch (NumberFormatException ex) { return 1; } }

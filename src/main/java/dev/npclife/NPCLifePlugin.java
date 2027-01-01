@@ -40,6 +40,10 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private DuelManager duels;
     private ShowManager show;
     private TalkManager talk;
+    private TorchManager torches;
+    private BossManager boss;
+    private AmbushManager ambush;
+    private DropManager drop;
     private MountManager mounts;
     private DataSafety safety;
     private int leftCount;
@@ -67,9 +71,13 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     DuelManager duels() { return duels; }
     ShowManager show() { return show; }
     TalkManager talk() { return talk; }
+    TorchManager torches() { return torches; }
+    BossManager boss() { return boss; }
+    AmbushManager ambush() { return ambush; }
+    DropManager drop() { return drop; }
 
     /** Does one of them have it right now? */
-    boolean busy(LifeTrait t) { return lineup.has(t) || vultures.has(t) || patrol.has(t) || squads.has(t) || show.copying(t); }
+    boolean busy(LifeTrait t) { return lineup.has(t) || vultures.has(t) || patrol.has(t) || squads.has(t) || show.copying(t) || ambush.has(t) || drop.has(t); }
     MountManager mounts() { return mounts; }
 
     /** One job per soldier: takes them out of whatever march, ring, retreat, line-up or flock they're in (except the one that asks). */
@@ -83,6 +91,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         if (but != squads) squads.release(ts);
         if (but != dogfights) dogfights.release(ts);
         show.release(ts);
+        ambush.release(ts);
+        drop.release(ts);
     }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
@@ -129,6 +139,12 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         duels = new DuelManager(this);
         show = new ShowManager(this);
         talk = new TalkManager(this);
+        torches = new TorchManager(this);
+        boss = new BossManager(this);
+        ambush = new AmbushManager(this);
+        drop = new DropManager(this);
+        torches.start();
+        boss.start();
         mounts = new MountManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
@@ -166,6 +182,10 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         end(() -> { if (battle != null) battle.stopAll(); });
         end(() -> { if (duels != null) duels.stopAll(); });
         end(() -> { if (talk != null) talk.stopAll(); });
+        end(() -> { if (drop != null) drop.stopAll(); });
+        end(() -> { if (ambush != null) ambush.stopAll(); });
+        end(() -> { if (boss != null) boss.stopAll(); });
+        end(() -> { if (torches != null) torches.stopAll(); });
         end(() -> { if (surround != null) surround.stopAll(); });
         end(() -> { if (retreat != null) retreat.stopAll(); });
         end(() -> { if (lineup != null) lineup.stopAll(); });
@@ -237,6 +257,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         talk.hush(t);
         Poses.dead(t);
         SceneManager.died(e.getEntity().getLocation());
+        battle.died(e.getEntity(), t);
         if (e.getEntity() instanceof Player body) Bodies.fell(body);
 
         if (t.isArmy()) {                                                        // army NPCs: drop the whole kit (other NPCs keep Citizens' normal drops)
@@ -255,6 +276,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
         for (ItemStack it : e.getDrops()) Looks.clean(it);                       // uniforms and banners are only for show
         Props.died(t, e.getDrops());
+        torches.died(t, e.getDrops());
+        boss.died(t, e.getEntity().getKiller());
         double chance = getConfig().getDouble("death-leave-chance", 100.0 / 3.0);
         if (scenes.holds(t) || battle.fighting(t)) chance = 0;                    // he's needed for the next take
         if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) {

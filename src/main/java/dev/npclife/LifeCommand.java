@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 final class LifeCommand implements TabExecutor {
-    private static final List<String> SUBS = List.of("battle", "duel", "scene", "pose", "say", "chat", "clean", "select", "behavior", "personality", "look", "jump", "sprint",
+    private static final List<String> SUBS = List.of("battle", "duel", "boss", "scene", "pose", "say", "chat", "clean", "select", "behavior", "personality", "look", "jump", "sprint",
             "sneak", "eat", "army", "horse", "team", "combat", "sprintjump", "use", "group", "sequence", "wander", "interact", "swing", "wave", "hold", "hotbar", "stop", "debug", "reload", "help");
     private static final List<String> BEH = List.of("enable", "disable", "randomize", "set", "personality", "info", "save",
             "probability", "cooldown", "duration", "toggle", "think", "awareness", "lookspeed", "speed", "affinity", "walkrange");
@@ -105,6 +105,7 @@ final class LifeCommand implements TabExecutor {
                 case "wave" -> targets(s).forEach(t -> t.brain().wave());
                 case "battle" -> pl.battle().command(s, a, army);
                 case "duel" -> pl.duels().command(s, a, army);
+                case "boss" -> pl.boss().command(s, a, army);
                 case "scene" -> pl.scenes().command(s, a, army);
                 case "pose" -> pose(s, a, 1, army);
                 case "say", "talk" -> speak(s, a);
@@ -202,7 +203,8 @@ final class LifeCommand implements TabExecutor {
                 "team create|add|hostile|list|info ...   <gray>- teams for players and NPCs (see /npcx team)</gray>",
                 "combat on|off|info|target|test|selftest ...   <gray>- PvP AI (see /npcx combat)</gray>",
                 "army route ... | army march <route|here|x y z> ... | army speech [seconds]   <gray>- march the army, give speeches</gray>",
-                "battle start <team|army> <team|army> [countdown=5] [rounds=3] [lineup=yes|no] [width=20] [distance=50] [time=300] | battle again | reset | stop | report   <gray>- both line up, countdown, horn, charge, bars, a winner</gray>",
+                "battle start <team|army> <team|army> [countdown=5] [rounds=3] [king=yes] [length=180] [lineup=yes|no] [width=20] [distance=50] [time=300] | battle again | reset | stop | report   <gray>- both line up, countdown, horn, charge, bars, a winner</gray>",
+                "boss [name] [health=300] [size=2.5] [damage=1.5] [color=purple] | boss off   <gray>- the selected NPC becomes a giant with a health bar on top of the screen</gray>",
                 "duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [then=battle] | duel stop   <gray>- two champions, everybody else in a ring round them</gray>",
                 "scene save <name> | scene reset [name] | scene list | delete   <gray>- everybody back to where he stood, alive, for another take</gray>",
                 "pose salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none [seconds=..] | say <text> | chat <text>   <gray>- for the selected NPCs</gray>",
@@ -553,7 +555,7 @@ final class LifeCommand implements TabExecutor {
         if (a.length >= 2 && a[0].equalsIgnoreCase("horse")) { String[] b = new String[a.length + 1]; b[0] = "army"; System.arraycopy(a, 0, b, 1, a.length); return army.tab(b); }
         if (a.length >= 2 && a[0].equalsIgnoreCase("team")) return teamCmd.tab(a);
         if (a.length >= 2 && a[0].equalsIgnoreCase("combat")) return combatCmd.tab(a);
-        if (a.length >= 2 && List.of("battle", "duel", "scene", "pose", "clean").contains(a[0].toLowerCase(Locale.ROOT))) return army.tabShow(a);
+        if (a.length >= 2 && List.of("battle", "duel", "boss", "scene", "pose", "clean").contains(a[0].toLowerCase(Locale.ROOT))) return army.tabShow(a);
         List<String> out = new ArrayList<>();
         if (a.length == 1) out.addAll(SUBS);
         else if (a.length == 2) {

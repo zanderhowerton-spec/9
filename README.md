@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.10.0.jar
+    mvn package            # -> target/NPCLife-0.11.0.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.10.0.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.11.0.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,26 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.11.0 - for recording
+Everything here is normal Minecraft: no mod and no resource pack needed, and everybody on the server sees it.
+- **Battles:** `/npcx battle start <team|army> <team|army>` - both sides line up facing each other, a countdown, a horn, and they charge. Bars at the top show how many are left, every kill is named above the hotbar, the winners celebrate, and the best three are named. `countdown=5 rounds=3 width=20 distance=50 lineup=no time=300`. Players who are in one of the teams fight along. `king=yes`: each side has a king (a crown over his head, a glow, twice the health), and whoever loses his king loses the battle. `length=120`: about how long it should take; if it drags on, the soldiers' hits slowly get harder (default 180 seconds, `length=0` = as long as it takes; hits on and by real players are always normal).
+- **Another take:** `/npcx battle again` puts everybody back where he stood, alive, with everything he had, clears away what was dropped, and starts the countdown again. `/npcx battle reset` only puts them back. The same for any scene of yours: `/npcx scene save <name>`, `/npcx scene reset [name]`.
+- **Duels:** `/npcx duel <a> <b>` - two soldiers, teams (they send their leader or their best man) or players fight one against one, and their people stand in a ring round them and cheer. `ring=no countdown=3`, `then=battle`: afterwards the two sides go for each other.
+- **Boss fights:** `/npcx boss [name] [health=300] [size=2.5] [damage=1.5] [color=purple]` - the selected NPC becomes a giant with a health bar at the top of the screen. He can hardly be pushed around, never runs away, and jumps now and then and comes down so hard that everybody round him is thrown into the air. `/npcx boss off`.
+- **Out of the sky:** `/npcx army drop [here|<player>|<enemy>]` - elytra soldiers dive down from high up, winding round each other with smoke behind them, and land in a ring round you, or round the enemy and go for him. `height=140 radius=7 trail=rainbow`.
+- **Ambush:** `/npcx army ambush [<enemy>] [distance=10]` - they lie flat (or `pose=crouch`), without a name over their heads, until an enemy comes close or you say `ambush now`. Then a horn, and they're all at him.
+- **Torches at night:** `/npcx army torches on|soul|lantern|redstone|candle|off [share=50%]` - in the left hand, and the light goes with them. Nothing is placed in the world. In a fight they put them away.
+- **Arrow volleys:** `/npcx army volley <enemy|here|x y z> [waves=3] [pause=2] [fire=yes] [spread=2.5]` - everyone raises his bow, draws, holds, and they all let go at once. Nobody needs a bow or arrows for it.
+- **Shield wall:** `/npcx army wall [blocks]` - soldiers in a line-up raise their shields and walk forward in step; `wall stop`.
+- **War cry, chant, salute, bow, celebrate:** `/npcx army warcry [text]`, `chant <text>`, `salute [seconds]`, `bow [seconds]`, `celebrate [seconds]`.
+- **They do what you do:** `/npcx army mimic on|off` - walk, jump, crouch, hit and look, all of them a split second after you.
+- **Words on the ground:** `/npcx army write <text>` - they stand as letters in front of you, to be read from above.
+- **Poses:** `/npcx army pose salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none [seconds=]`, and `/npcx pose ...` for the selected one.
+- **Speech bubbles:** `/npcx say <text>` over the head of the selected NPC, letter by letter; `/npcx chat <text>` in the chat, like a player.
+- **How they look:** `/npcx army uniform <team|color|off>` (their armor dyed - it protects exactly as before), `banner` (a flag over the head, `share=10%`), `glow`, `size 0.2-8` (giants reach further), `nametags on|off|hover`, `hearts on|off` under the names. `/npcx team color <team> <color>` picks the colour for all of it. Kept in saved armies.
+- **The fallen stay lying:** `/npcx army bodies on|off|<seconds>|clear`.
+- **Clean screen:** `/npcx clean on|off` - no name tags on NPCs, no "left the game", no messages from guards.
 
 ## New in 0.10.0 - the elytra soldiers, overhauled
 - **Guard duty in the air:** `/npcx army patrol` - elytra soldiers fly their rounds over an area: along the edge, now and then right across, some in pairs, each at his own height, looking about and down. One of them comes down on a tower, a roof or a hilltop from time to time, walks to the edge, looks round and jumps off again. Whoever sees an enemy blows a goat horn, the nearest ones go for him (3 per enemy), the rest stay on watch; afterwards they all go back on duty. `radius=60 height=25 attack=no rest=no pairs=yes|no`, `patrol stop`, `patrol info`. Soldiers without an elytra walk their round. They're still at it after a restart, and when they're brought back with `respawn`.

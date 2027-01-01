@@ -164,6 +164,8 @@ battle:
   view-distance: 250          # who is closer than this sees countdown, bars and winner
   kill-feed: true             # every kill is named above the hotbar
   celebrate-seconds: 9        # how long the winners celebrate
+  length: 180                 # if it drags on, the soldiers' hits slowly get harder, so that it's decided after about so many seconds.
+                              # 0 = it takes as long as it takes. Hits on and by real players are always normal
 
 # ---- the fallen (/npcx army bodies) ----
 bodies:

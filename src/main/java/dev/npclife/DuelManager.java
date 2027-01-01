@@ -34,7 +34,8 @@ final class DuelManager {
     private enum Stage { PLACE, COUNT, FIGHT, OVER }
 
     private final class Duel {
-        final Entity[] man = new Entity[2];
+        final Entity[] man = new Entity[2];                                          // their bodies right now (a soldier gets a new one when his skin changes)
+        final LifeTrait[] who = new LifeTrait[2];
         final String[] name = new String[2];
         final Paint[] paint = new Paint[2];
         final List<LifeTrait> ring = new ArrayList<>();
@@ -87,7 +88,7 @@ final class DuelManager {
             if (e == null) { LifeCommand.err(s, "Nobody called '" + who + "' is here. " + USAGE); return; }
             LifeTrait t = trait(e);
             if (d.group[i] == null && t != null) d.group[i] = t.team();
-            d.man[i] = e; d.name[i] = plain(e);
+            d.man[i] = e; d.who[i] = t; d.name[i] = plain(e);
             d.paint[i] = d.group[i] != null ? plugin.teams().paint(d.group[i]) : i == 0 ? Paint.RED : Paint.BLUE;
         }
         if (d.man[0] == d.man[1]) { LifeCommand.err(s, "Nobody can fight a duel with himself."); return; }
@@ -121,7 +122,7 @@ final class DuelManager {
             Location l = Ground.nearest(d.world, d.c.getX() + Math.cos(k) * 4.5, d.c.getZ() + Math.sin(k) * 4.5, d.c.getBlockY());
             if (l == null) l = d.c.clone();
             l.setYaw((float) ElytraFlight.yawOf(-Math.cos(k), -Math.sin(k)));
-            LifeTrait t = trait(d.man[i]);
+            LifeTrait t = d.who[i];
             if (t != null) at.put(t, l);
             List<LifeTrait> f = d.fans.get(i);
             int n = f.size(), done = 0;
@@ -149,17 +150,31 @@ final class DuelManager {
         if (duels.isEmpty() && task != null) { task.cancel(); task = null; }
     }
 
+    /** False = one of them is out of the world for a moment: nothing is decided now. */
+    private static boolean bodies(Duel d) {
+        for (int i = 0; i < 2; i++) {
+            LifeTrait t = d.who[i];
+            if (t == null) continue;
+            if (t.awayBriefly()) return false;
+            if (t.getNPC().isSpawned() && t.getNPC().getEntity() != d.man[i]) {
+                d.man[i] = t.getNPC().getEntity();
+                if (d.stage == Stage.FIGHT) { t.brain().combat().duel = d.man[1 - i]; if (d.who[1 - i] != null) d.who[1 - i].brain().combat().duel = d.man[i]; }
+            }
+        }
+        return true;
+    }
+
     private static boolean down(Entity e) { return !e.isValid() || e.isDead() || (e instanceof LivingEntity l && l.getHealth() <= 0) || (e instanceof Player p && !Combat.isNpc(p) && !p.isOnline()); }
 
     private void step(Duel d, long now) {
+        if (!bodies(d)) return;
         switch (d.stage) {
             case PLACE -> {
                 if (down(d.man[0]) || down(d.man[1])) { end(d); return; }
                 if (d.line == null || !plugin.lineup().stands(d.line) || plugin.lineup().complete(d.line) || now - d.since > 20 * 30) { d.stage = Stage.COUNT; d.since = now; d.left = d.count; }
             }
             case COUNT -> {
-                if ((now - d.since) % 20 > 1) return;
-                if (d.left != d.count - (now - d.since) / 20) return;
+                if (d.count - (now - d.since) / 20 > d.left) return;                     // the next number isn't due yet
                 if (d.left <= 0) { go(d, now); return; }
                 title(d, Component.text(d.left, NamedTextColor.RED, TextDecoration.BOLD), d.left == d.count ? Component.text(d.name[0], d.paint[0].text).append(Component.text("  vs  ", NamedTextColor.GRAY)).append(Component.text(d.name[1], d.paint[1].text)) : Component.empty(), 900);
                 for (Player p : near(d)) p.playSound(p.getLocation(), "block.note_block.pling", SoundCategory.MASTER, 1f, 1f);
@@ -168,7 +183,7 @@ final class DuelManager {
             case FIGHT -> {
                 boolean a = down(d.man[0]), b = down(d.man[1]);
                 if (a || b) { won(d, a && b ? -1 : a ? 1 : 0, now); return; }
-                for (int i = 0; i < 2; i++) { LifeTrait t = trait(d.man[i]); if (t != null && !t.brain().combat().engaged() && !t.brain().flight.active() && (now - d.since) % 40 < 2) t.brain().combat().chargeAt(d.man[1 - i]); }
+                for (int i = 0; i < 2; i++) { LifeTrait t = d.who[i]; if (t != null && !t.brain().combat().engaged() && !t.brain().flight.active() && (now - d.since) % 40 < 2) t.brain().combat().chargeAt(d.man[1 - i]); }
                 if (!d.ring.isEmpty()) for (int k = 0; k < Math.max(1, d.ring.size() / 22); k++) {   // the crowd: here one hops, there one waves his sword
                     LifeTrait t = d.ring.get(rng.nextInt(d.ring.size()));
                     if (t.getNPC().isSpawned() && rng.nextDouble() < 0.5) { if (rng.nextDouble() < 0.6) t.brain().swing(false); else if (t.brain().grounded()) t.brain().hop(); }
@@ -184,25 +199,25 @@ final class DuelManager {
         title(d, Component.text("FIGHT!", NamedTextColor.GOLD, TextDecoration.BOLD), Component.empty(), 900);
         SquadManager.horn(d.c, 2);
         for (int i = 0; i < 2; i++) {
-            LifeTrait t = trait(d.man[i]);
+            LifeTrait t = d.who[i];
             if (t == null) continue;
             plugin.lineup().release(List.of(t));
             if (!t.combatOn()) t.setCombatMode("on");
             t.brain().combat().suppressed = false;
             t.brain().combat().duel = d.man[1 - i];
-            final Entity foe = d.man[1 - i];
-            NPCLifePlugin.later(2 + rng.nextInt(6), () -> { if (!down(foe) && t.getNPC().isSpawned()) t.brain().combat().chargeAt(foe); });
+            final int o = 1 - i;
+            NPCLifePlugin.later(2 + rng.nextInt(6), () -> { if (duels.contains(d) && !down(d.man[o]) && t.getNPC().isSpawned()) t.brain().combat().chargeAt(d.man[o]); });
         }
     }
 
     private void won(Duel d, int w, long now) {
         d.stage = Stage.OVER;
         d.since = now;
-        for (Entity e : d.man) { LifeTrait t = trait(e); if (t != null) t.brain().combat().duel = null; }
+        for (LifeTrait t : d.who) if (t != null) t.brain().combat().duel = null;
         if (w < 0) { title(d, Component.text("DRAW", NamedTextColor.GRAY, TextDecoration.BOLD), Component.empty(), 2500); return; }
         title(d, Component.text(d.name[w], d.paint[w].text, TextDecoration.BOLD), Component.text("wins the duel", NamedTextColor.WHITE), 3500);
         SquadManager.horn(d.c, 0);
-        LifeTrait t = trait(d.man[w]);
+        LifeTrait t = d.who[w];
         if (t != null && t.getNPC().isSpawned()) { t.brain().combat().dropTarget(); t.brain().combat().suppressed = true; List<LifeTrait> one = new ArrayList<>(List.of(t)); plugin.show().celebrate(one, 7, d.paint[w].color, true); }
         for (LifeTrait f : d.fans.get(w)) if (f.getNPC().isSpawned()) for (int k = 0; k < 9; k++) NPCLifePlugin.later(6 + k * 14L + rng.nextInt(12), () -> { if (!f.getNPC().isSpawned() || !duels.contains(d)) return; if (f.brain().grounded() && rng.nextDouble() < 0.6) f.brain().hop(); else f.brain().swing(false); });
         for (LifeTrait f : d.fans.get(1 - w)) if (f.getNPC().isSpawned() && rng.nextDouble() < 0.5) NPCLifePlugin.later(10 + rng.nextInt(20), () -> f.brain().duck(50));   // heads down on the other side
@@ -210,12 +225,12 @@ final class DuelManager {
 
     private void end(Duel d) {
         duels.remove(d);
-        for (Entity e : d.man) { LifeTrait t = trait(e); if (t != null) { t.brain().combat().duel = null; t.brain().combat().suppressed = false; if (d.stage != Stage.PLACE) { t.brain().combat().revengeUntil = 0; t.brain().combat().dropTarget(); } } }
+        for (LifeTrait t : d.who) { if (t != null) { t.brain().combat().duel = null; t.brain().combat().suppressed = false; if (d.stage != Stage.PLACE) { t.brain().combat().revengeUntil = 0; t.brain().combat().dropTarget(); } } }
         if (d.line != null) plugin.lineup().release(new ArrayList<>(d.line.pool));
     }
 
     void stopAll() { for (Duel d : new ArrayList<>(duels)) end(d); if (task != null) { task.cancel(); task = null; } }
-    boolean has(LifeTrait t) { for (Duel d : duels) for (Entity e : d.man) if (t.getNPC().isSpawned() && t.getNPC().getEntity() == e) return true; return false; }
+    boolean has(LifeTrait t) { for (Duel d : duels) if (d.who[0] == t || d.who[1] == t) return true; return false; }
 
     private List<Player> near(Duel d) { List<Player> o = new ArrayList<>(); for (Player p : d.world.getPlayers()) if (!Combat.isNpc(p) && p.getLocation().distance(d.c) < 120) o.add(p); return o; }
     private void title(Duel d, Component main, Component sub, int stay) { Title t = Title.title(main, sub, Title.Times.times(Duration.ofMillis(50), Duration.ofMillis(stay), Duration.ofMillis(400))); for (Player p : near(d)) p.showTitle(t); }

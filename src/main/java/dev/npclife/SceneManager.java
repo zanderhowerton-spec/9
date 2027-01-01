@@ -14,6 +14,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TNTPrimed;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
@@ -67,7 +68,8 @@ final class SceneManager {
             Kit k = new Kit();
             System.arraycopy(KitManager.copy(inv.getStorageContents()), 0, k.storage, 0, 36);
             System.arraycopy(KitManager.copy(inv.getArmorContents()), 0, k.armor, 0, 4);
-            k.offhand = Gear.isAir(inv.getItemInOffHand()) ? null : inv.getItemInOffHand().clone();
+            ItemStack left = plugin.torches().real(t, inv.getItemInOffHand());
+            k.offhand = Gear.isAir(left) ? null : left.clone();
             for (int i = 0; i < k.storage.length; i++) if (Props.is(k.storage[i])) k.storage[i] = Props.real(t) == null ? null : Props.real(t).clone();
             sc.actors.add(new Actor(t.getNPC().getUniqueId(), at, p.getHealth(), p.getFoodLevel(), p.getSaturation(), k));
         }
@@ -100,8 +102,11 @@ final class SceneManager {
 
     static void dropped(Item it) {
         if (lootTick != NPCLifePlugin.get().brains().now()) return;
-        for (Location l : lootAt) if (l.getWorld() == it.getWorld() && l.distanceSquared(it.getLocation()) < 9) { it.getPersistentDataContainer().set(key(), PersistentDataType.BYTE, (byte) 1); return; }
+        for (Location l : lootAt) if (l.getWorld() == it.getWorld() && l.distanceSquared(it.getLocation()) < 9) { mark(it); return; }
     }
+
+    /** That's from a soldier, not from a player: cleared away for the next take. */
+    static void mark(Item it) { if (it != null) it.getPersistentDataContainer().set(key(), PersistentDataType.BYTE, (byte) 1); }
 
     /** Clears the set: what soldiers dropped, arrows they shot, webs and blocks they placed, the fallen. Nothing that belongs to a player. */
     private void sweep(Scene sc) {
