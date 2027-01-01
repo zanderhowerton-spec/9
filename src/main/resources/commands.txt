@@ -1,0 +1,682 @@
+# Every command, for the suggestions while you type and for /npcx help.
+#   words | what it does              (a/b = another word for the same)
+#     >  what comes next : what that is ; something else : what that is        (>? = can be left out)
+#     -  setting=value value value | what it does                              (=* = several, with commas)
+#     +  single words | what they do
+#     @who                            team=, army=, all, selected
+# @lists are filled in with what there is right now. # = a number, with examples. "x" = your own words, with examples ("x"... = several words).
+
+about army | soldiers: spawning, equipping, moving, fighting, showing off
+about army kit | what soldiers wear and carry
+about army skill | how good they are, and how they fight
+about army leader | who leads a team or army
+about army route | ways to march along
+about team | teams, and who is whose enemy
+about battle | a battle from beginning to end: line-up, countdown, charge, winner
+about scene | another take: everybody back to where he stood
+about combat | fighting, for the NPCs you've selected
+about select | choosing who a command is for
+about behavior | what the selected NPCs do on their own
+about personality | what kind of characters there are
+about wander | where the selected NPCs walk about
+about group | friends, who look for each other
+about horse | horses for the selected NPCs
+about sequence | recorded or written moves for single NPCs
+about use | using what they hold: eat, block, draw a bow
+
+def horse
+  - armor=none leather copper iron gold diamond netherite | horse armor
+  - saddle=yes no | with a saddle?
+  - color=random white creamy chestnut brown black gray dark_brown | the colour of the horse
+  - markings=random none white whitefield white_dots black_dots | its markings
+  - kind=horse skeleton zombie donkey mule camel | what they ride
+  - speed=7 10 12 14 | blocks a second at a gallop
+  - jump=1.5 2.2 3 5 | how high it jumps, in blocks
+  - health=20 30 60 100 | health points of the horse
+
+== Help and setup
+help | every command, explained
+  >? @command : the command you want to know about
+reload | reads config.yml again
+debug | what the selected NPCs are doing right now
+
+== Choosing who a command is for
+select all | selects every NPC
+select near | selects the NPCs round you
+  > #5 10 30 : how many blocks round you
+select ids | selects NPCs by their numbers
+  > "1,2,3" : the numbers, with commas
+select clear | selects nobody
+army select | selects soldiers (nothing after it = every soldier there is)
+  >? @group : that team or army
+army select near | selects the soldiers round you
+  > #10 20 30 50 : how many blocks round you
+  >? @group : only that team or army
+  - count=5 10 25 50 | at most so many, the nearest first
+
+== Teams
+team create | makes a new team
+  > "red" "blue" "guards" : its name
+team delete | deletes a team
+  > @team : which one
+team list | all teams
+team info | who is in a team, and who its enemies are
+  > @team : which one
+team add | puts players or NPCs into a team
+  > @team : the team
+  > me : you ; @player : that player ; selected : the selected NPCs ; army : every soldier ; near : everybody round you
+team add @team near | puts everybody round you into the team
+  > #10 20 30 : how many blocks round you
+team remove | takes players or NPCs out of a team
+  > @team : the team
+  > me : you ; @player : that player ; selected : the selected NPCs ; army : every soldier ; near : everybody round you
+team remove @team near | takes everybody round you out of the team
+  > #10 20 30 : how many blocks round you
+team hostile | makes two teams enemies, so that they fight
+  > @team : one team
+  > @team : the other team
+  >? on : they are enemies ; off : they are at peace
+team color/colour | the colour of a team: smoke, glow, uniforms, banners, bars
+  > @group : the team
+  >? @color : the colour
+
+== Spawning an army
+army spawn | spawns an army round you
+  > #1 10 25 50 100 : how many soldiers
+  > @team : their team (a new name makes a new team) ; "red" "blue" : a new team
+  - type=normal elytra elytra:50,normal:50 elytra:25,normal:75 | what kind of soldiers
+  - kit=*@kit | what they wear and carry (a:60,b:40 = a mix)
+  - mix=20/50/30 0/40/60 0/0/100 100/0/0 33/33/34 | how many percent are beginners / average / experts
+  - style=random aggressive defensive cowardly confident tactical unpredictable | how they fight
+  - formation=grid circle line | how they stand when they appear
+  - spacing=1 2 3 5 | blocks between them
+  - skin=true false | real players' skins
+  - army="first" "elite" | a name for this army, apart from the team
+  - horse=yes 50% 25% 10 | on horseback: all, a share, or a number of them
+  @horse
+army respawn | brings back everyone who died, with his kit
+  >? @group : only that team or army
+army remove | removes soldiers for good
+  > @group : that team or army ; all : every soldier ; selected : the selected ones
+army remove near | removes the soldiers round you
+  > #5 10 20 : how many blocks round you
+  >? @group : only that team or army
+  - count=1 5 10 | at most so many, the nearest first
+army list | all armies
+army info | how many there are, alive or dead, leaders, kits, names
+  >? @group : that team or army
+army type | changes what kind of soldiers they are
+  > normal : on foot ; elytra : with elytra and rockets ; elytra:50,normal:50 : half and half
+  @who
+army vulnerable | can soldiers be hurt?
+  > on : yes ; off : no
+army leavechance | how often a dead soldier leaves the game for good
+  >? #0 33 50 100 : percent
+army refresh/update | brings soldiers up to date: kit, names, skins
+  + names | everybody gets a new name as well
+  @who
+army names | how many real names and skins are ready
+army names reload | reads names.txt again
+army names refill | looks for more names now
+army names fix | new names for soldiers with a default or doubled skin
+  @who
+army names reroll/new | everybody gets a new real name and skin
+  @who
+
+== Kits
+army kit save | saves what you have on you as a kit
+  > @kit : overwrites that kit ; "smp" "archer" "tank" : a new name
+army kit apply | gives soldiers a kit
+  > @kits : the kit (a:60,b:40 = a mix)
+  >? @group : that team or army (nothing = the selected ones)
+army kit list | all kits
+army kit delete | deletes a kit
+  > @kit : which one
+army kit load/give | puts a kit into your inventory, or a player's
+  > @kit : which one
+  >? @player : into his inventory
+  + mixed | with a random armor mix, like a soldier's
+army kit load undo | your old inventory comes back
+army kit shulker/shulkers/box | a kit packed into shulker boxes
+  > @kit : which one
+  - copies=1 5 10 27 | how many
+  + mixed | with a random armor mix
+  + white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black | the colour of the box
+  + @player | gives it to that player
+army kit armormix/mix | random armor pieces swapped for another material
+  > @kit : which kit
+  > off : no mix any more ; iron:1 iron:1-2 diamond:1 netherite:0-1 chainmail:1 golden:1 leather:1 : how many pieces of what
+  >? iron:1 iron:1-2 diamond:1 netherite:0-1 chainmail:1 golden:1 leather:1 : and how many pieces of what
+
+== Skill and how they fight
+army skill set | how good they are
+  > #0 25 50 75 100 : 0 = beginner, 75 and more = expert, 100 = the best there is
+  @who
+army skill mix | a mix of beginners, average ones and experts
+  > 20/50/30 0/40/60 0/0/100 33/33/34 : percent beginners / average / experts
+  @who
+army skill style | how they fight
+  > random aggressive defensive cowardly confident tactical unpredictable : the style
+  @who
+army nodeaggro | do they ever back off to heal, or give up a chase?
+  > on : never ; off : yes, when it makes sense ; default : as in config.yml
+  @who
+army headweb | how often they put a web where your head is about to be
+  >? #0 20 40 60 80 100 : percent ; on : as usual ; off : never ; default : as in config.yml
+  @who
+army deathchamber | how often they wall in somebody who hangs in a web
+  >? on : as usual ; off : never ; #20 50 100 : percent ; default : as in config.yml
+  @who
+army torturechamber | how often they put a lid on somebody in a hole
+  >? on : as usual ; off : never ; #20 50 100 : percent ; default : as in config.yml
+  @who
+combat on | the selected NPCs fight
+combat off | the selected NPCs don't fight
+combat auto | as usual: soldiers fight, others don't
+combat info | what the selected NPC is doing in a fight, and what he has
+combat why | why he is fighting, or why not
+combat target | sends the selected NPCs at somebody, enemy or not
+  > @player : that player ; @npc : that NPC
+combat stop | they let go of their target
+combat style | how the selected NPCs fight
+  > aggressive defensive cowardly confident tactical unpredictable : the style
+combat log | writes down every decision in a fight
+  > on : start ; off : stop, the files are in plugins/NPCLife/fightlogs
+combat movemode | how they move in a fight
+  > hybrid : as usual ; velocity : only direct movement ; navigator : only the pathfinder
+combat test | tries something out with the selected NPC
+  > clutch : drops him from 45 blocks up ; web : puts a web on him ; heal : takes most of his health
+combat selftest | which features this server supports
+
+== Leaders, saving and teleporting
+army leader set | who leads a team or army
+  > @group : the team or army
+  > me : you ; @player : that player ; @npc : that NPC
+army leader clear | takes the leader away
+  > @group : of which team or army
+army leader list | all leaders
+army save | saves an army with names, skins, kits, skills and looks
+  > @save : overwrites that one ; "myarmy" : a new name
+  @who
+army load | spawns a saved army again
+  > @save : which one
+  + here | round you
+  + original | where it stood when it was saved
+  + dupes | also those who are in the world already
+  - team=@team | into that team instead
+  - army="second" | under that army name instead
+  - formation=saved grid circle line | how they stand
+  - spacing=1 2 3 5 | blocks between them
+army saves | all saved armies
+army deletesave | deletes a saved army
+  > @save : which one
+army tp/teleport | teleports soldiers
+  > here : to you ; @player : to that player ; @xyz : to that place
+  - near=10 20 50 | only those who are that close to you
+  - count=5 10 25 | at most so many
+  - formation=keep grid circle line | how they stand there
+  - spacing=1 2 3 5 | blocks between them
+  @who
+
+== Marching and orders
+army route create | makes a new route
+  > "patrol" "road" : its name
+army route add | adds a point to a route (nothing after the name = where you stand)
+  > @route : which route
+  >? @xyz : that place
+army route undo | takes the last point away
+  > @route : which route
+army route show | shows the points of a route
+  > @route : which route
+army route delete | deletes a route
+  > @route : which route
+army route list | all routes
+army march | marches an army somewhere
+  > here : to you ; @route : along that route ; @xyz : to that place
+  - formation=column file double line wide staggered wedge vee echelon box diamond square ring blob scatter random | how they march
+  - style=coordinated normal scattered | in step and together, as usual, or everyone for himself
+  - speed=walk jog sprint sprintjump | how fast
+  - spacing=1 2 3 4 | blocks between them
+  + loop | back to the start and round again
+  + keephome | they still belong to the place they came from
+  @who
+army march stop | stops the march
+  @who
+army march pause | they wait
+  @who
+army march resume | they march on
+  @who
+army march status | who is marching where
+army march formations | the formations and styles, explained
+army charge | charges an enemy
+  > @enemy : who
+  @who
+army attack | attack! Line-ups charge rank by rank, vultures come down
+  >? @enemy : who
+  @who
+army lineup/line/ranks | they stand in ranks and wait for the attack
+  >? here : in front of you ; @xyz : there
+  - width=auto 5 10 20 25 | how many side by side
+  - size=all 10 25 50 100 | how many of them
+  - rows=1 2 3 5 | how many ranks
+  - spacing=1.5 2 3 4 | blocks between two side by side
+  - gap=1.5 2.5 3 5 | blocks between the ranks
+  - face=front me @group | which way they look: where you look, at you, or at an enemy
+  @who
+army lineup width | how many side by side, while they stand there
+  > auto : as it fits ; #5 10 20 25 : so many
+army lineup size | how many of them stand in line
+  > all : everyone ; #10 25 50 100 : so many
+army lineup rows | how many ranks
+  > #1 2 3 5 : so many
+army lineup spacing | blocks between two side by side
+  > #1.5 2 3 4 : blocks
+army lineup gap | blocks between the ranks
+  > #1.5 2.5 3 5 : blocks
+army lineup face | which way they look
+  > front : where you look ; me : at you ; @group : at that enemy
+army lineup info | who stands in line, and how
+army lineup stop | they break ranks
+  @who
+army follow | a ring of soldiers round somebody who walks about
+  >? me : round you ; @player : round that player ; @npc : round that NPC
+  - size=3 5 8 12 | how far from him
+  @who
+army follow stop | they stop following
+  @who
+army surround | a ring round an enemy leader, without attacking
+  > @group : round their leader ; @player : round that player
+  - size=3 5 8 12 | how far from him
+  @who
+army surround stop | the ring breaks up
+  @who
+army surround/follow size | how far the ring is from the one in the middle
+  >? auto : as it fits ; #3 5 8 12 : blocks
+army surround/follow set | how the ring looks
+  > messiness : neat or loose ; spacing : blocks between them ; radius : how far from the middle ; min-radius : at least so far ; max-radius : at most so far ; min-distance : nobody closer than that ; ring-gap : blocks between the rings ; eat-gap-min-seconds : they eat at least so far apart ; eat-gap-max-seconds : ... and at most
+  > #0 0.2 0.5 1 2 3 6 : the value (messiness: 0 = neat, 1 = loose) ; auto : as it fits
+army surround/follow settings | all settings of the ring
+army surround/follow reset | all settings as they came
+army retreat | they run from the enemy
+  - from=@enemy | from whom
+  - distance=20 40 60 100 | how far, 8 to 200 blocks
+  @who
+army retreat stop | they stop running
+  @who
+army wander | they go about their day
+  + here | round the place where you stand
+  - radius=10 20 40 80 | how far they go
+  - busy=calm normal busy | how much goes on
+  @who
+army wander stop | they stand still again
+  @who
+army speech | the army turns to you and cheers
+  >? #15 30 60 120 : for so many seconds
+  - radius=20 40 80 | everybody that close to you
+  - intensity=low normal high | how loud it gets
+  - spread=sparse normal dense | how close they stand
+  @who
+army speech density | how close they stand, while you speak
+  > sparse normal dense : like that ; #2 3 4 : blocks
+army speech stop | the speech is over
+army spread | they spread out round you
+  > sparse normal dense : like that ; #2 3 5 : blocks between them
+  - radius=20 40 80 | everybody that close to you
+  @who
+
+== Elytra soldiers
+army patrol/guard/guards/duty | guards: they fly rounds over an area and go for enemies who come in
+  >? here : where you stand ; @player : round that player ; @xyz : round that place
+  - radius=30 60 100 200 | how far out they go, 15 to 250 blocks
+  - height=15 25 40 60 | how high they fly above the ground
+  - attack=yes no | no = they only watch
+  - rest=yes no | no = nobody lands on a tower or a hill
+  - pairs=auto yes no | do they fly in pairs?
+  @who
+army patrol stop | they go off duty
+  @who
+army patrol info | who is in the air, at a lookout, or fighting
+army fly | they fly round an area in formation
+  > v arrow line column double diamond box ring heart star x swarm : the shape they fly in
+  - radius=30 50 80 120 | how big the round is
+  - height=15 28 45 70 | how high above the ground
+  - spacing=2 3.2 5 8 | blocks between them
+  - speed=0.8 1.0 1.3 1.7 | how fast
+  - trail=team rainbow @color off | smoke behind them
+  @who
+army fly circle | they circle round you, loosely
+  - radius=20 40 80 | how far out, 12 to 200 blocks
+  - height=15 30 50 | how high, 5 to 150 blocks
+  - seconds=0 30 60 300 | for how long (0 = until you say land)
+  - attack=yes no | do they go for enemies?
+  @who
+army fly here | they fly to you and land
+  @who
+army fly land | they land
+  @who
+army fly @player | they fly to that player and land
+  @who
+army fly @xyz | they fly there and land
+  @who
+army flyby/flyover | over your head in formation
+  + v arrow line column double diamond box circle heart star x swarm | the shape they fly in
+  - text="GG" "GO" "HI" "RED" | writes that across the sky instead (it comes from the left or the right)
+  - from=front behind left right | where they come from
+  - passes=1 2 3 5 | how often
+  - height=12 18 30 50 | how high above you
+  - spacing=2 2.6 3.2 5 | blocks between them
+  - speed=0.8 1.15 1.5 1.7 | how fast
+  - distance=80 130 200 300 | how far away they start
+  - trail=team rainbow @color off | smoke behind them
+  @who
+army flyby stop | ends it
+army escort/bodyguard/bodyguards/wingmen | bodyguards: over your head when you walk, at your wings when you fly
+  >? me : you ; @player : that player ; @npc : that NPC
+  + v arrow line column double diamond box circle heart star x swarm | the shape they fly in
+  - height=8 11 20 40 | how high above you
+  - spacing=2 3.6 5 8 | blocks between them
+  - trail=team rainbow @color off | smoke behind them
+  @who
+army escort stop | sends them away
+army airshow/show | an air show in front of you, and at the end they land and bow
+  + v wheel helix cross heart star tornado burst halo | only these figures
+  - trail=show team rainbow @color off | smoke behind them
+  - height=20 26 40 60 | how high
+  - distance=30 42 60 90 | how far in front of you
+  @who
+army airshow stop | ends it
+army airraid/raid/bomb | a bombing run over an enemy
+  > @enemy : who
+  - with=tnt wind potions arrows fireworks | what they drop
+  - runs=1 2 3 5 | how often
+  - height=12 18 30 50 | how high
+  - blocks=no yes | may TNT break blocks?
+  - then=home attack | afterwards
+  - trail=team rainbow @color off | smoke behind them
+  @who
+army airraid stop | calls it off
+army dogfight/airfight | both sides fight in the air
+  > @enemy : who
+  - seconds=30 60 120 300 | for how long at most
+  @who
+army dogfight stop | ends it
+army vultures/vulture/hover | they circle over an enemy until you say attack
+  > @enemy : who
+  - radius=12 18 30 50 | how far out
+  - height=15 25 40 60 | how high
+  @who
+army vultures stop | calls them back
+army drop/paradrop/skydive | they dive out of the sky and land in a ring
+  >? here : round you ; @player : round that player ; @enemy : on that enemy, and then they attack ; @xyz : there
+  - height=100 140 180 220 | from how high
+  - radius=6 8 12 20 | how big the ring is
+  - trail=team rainbow @color off | smoke behind them
+  @who
+army airstyle | how they attack from the air
+  > mix : everyone by his kit and mood ; land : down beside the enemy ; pass : low and fast past him ; mace : straight down with a mace ; bow : arrows from above ; default : as in config.yml
+  @who
+army trail/smoke | smoke behind them whenever they fly
+  > team : in the colour of their team ; rainbow : all colours ; @color : that colour ; off : no smoke ; default : as in config.yml
+  @who
+
+== Horses
+army horse on | they get horses
+  - share=25% 50% 75% 100% | how many of them
+  - count=5 10 20 | or a number of them
+  @horse
+  @who
+army horse off | they give up their horses
+  @who
+army horse set | changes the horses they have
+  @horse
+  @who
+army horse mount | they get on
+  @who
+army horse dismount | they get off
+  @who
+army horse info | who has what kind of horse
+  @who
+horse on/off/set/mount/dismount/info | the same for the selected NPCs
+  @horse
+
+== Recording: battles, duels, takes
+battle start/new | both sides line up, a countdown, a horn, and they charge
+  > @group : one side
+  > @group : the other side
+  - countdown=0 3 5 10 | seconds before it starts
+  - rounds=1 3 5 | best of so many
+  - king=yes no | each side has a king, and who loses him loses the battle
+  - close=yes no | the side that's behind hits harder, so that it stays exciting
+  - length=0 60 120 180 300 | about how long it should take, in seconds (0 = as long as it takes)
+  - time=120 300 600 | over after so many seconds at the latest
+  - lineup=yes no | do they line up first?
+  - width=5 10 20 25 | how many side by side
+  - distance=30 50 70 100 | blocks between the two sides
+battle again/rematch | the same battle again: everybody back, alive, with everything he had
+battle reset | only puts everybody back
+battle stop | calls it off
+battle report | how it stands, and who fights best
+duel | one against one, the others stand round them and cheer
+  > @group : their leader or best man ; @player : that player ; @npc : that NPC ; me : you
+  > @group : their leader or best man ; @player : that player ; @npc : that NPC ; me : you
+  - ring=yes no | do the others stand round them?
+  - countdown=0 3 5 | seconds before it starts
+  - length=0 30 60 120 | about how long it should take, in seconds
+  - then=battle | afterwards the two sides go for each other
+duel stop | calls it off
+boss | makes the selected NPC a boss: a giant with a health bar at the top of the screen
+  >? "The Warlord"... : his name
+  - health=100 200 300 500 1000 | health points (2 = one heart)
+  - size=1.5 2 2.5 3 5 8 | how many times as big
+  - damage=1 1.5 2 3 | how many times as hard he hits
+  - color=@color | the colour of his bar
+  @who
+boss off | he is normal again
+  @who
+scene save | remembers where everybody stands, and what he has on him
+  > @scene : overwrites that one ; "intro" "take1" : a new name
+  - radius=30 80 150 | everybody that close to you
+  @who
+scene reset/back | everybody back to that, the dead ones too
+  >? @scene : which one (nothing = the last one)
+scene list | all scenes
+scene delete | deletes a scene
+  > @scene : which one
+clean/cleanscreen | no name tags, no "left the game", no messages from guards
+  > on : hide them ; off : show them again
+
+== Recording: what an army does
+army volley | everyone draws his bow, holds, and they all let go at once
+  > @enemy : at them ; here : where you look ; @xyz : there
+  - waves=1 2 3 5 10 | how many volleys
+  - pause=1 2 4 | seconds between them
+  - fire=yes no | burning arrows
+  - spread=0 2.5 5 10 | how far apart they land
+  @who
+army volley stop | they put their bows away
+army ambush/trap | they lie down and wait, then jump at whoever comes close
+  >? @enemy : only for them
+  - distance=5 10 15 20 | how close he has to come
+  - pose=lie crouch | how they hide
+  @who
+army ambush now | up, and at them!
+army ambush stop | they get up again
+  @who
+army torches/torch/lanterns | torches in the left hand, and the light goes with them
+  > on : torches ; torch soul lantern soul_lantern redstone candle : this kind ; off : out
+  - share=25% 50% 100% | how many of them
+  @who
+army wall/shieldwall/advance | a line-up raises its shields and walks forward in step
+  >? #10 20 40 80 : how many blocks
+  - speed=slow normal 1 3 | how fast
+  - shields=yes no | with the shields up?
+  @who
+army wall stop | they stop
+  @who
+army warcry/battlecry/roar | three beats on the shield, and a roar
+  >? "FOR GLORY"... : what they shout
+  @who
+army chant/shout | they all shout the same
+  > "HEY HEY"... : what they shout
+  @who
+army salute | they salute you
+  >? #2 4 10 : for so many seconds
+  @who
+army bow | they bow
+  >? #1 2 4 : for so many seconds
+  @who
+army celebrate/party | they jump, swing their swords and let off fireworks
+  >? #10 20 60 : for so many seconds
+  - fireworks=yes no | with fireworks?
+  @who
+army mimic/copy on | they do everything you do
+  - move=yes no | do they walk with you too?
+  @who
+army mimic/copy off | they are themselves again
+army write/spell | they stand as letters on the ground in front of you
+  > "GG" "HI" "RED"... : what it says
+  - spacing=1.5 2 3 | blocks between them
+  @who
+army pose | a pose for all of them
+  > salute : hand to the forehead ; point : arm straight ahead ; raise : arm up ; present : weapon straight ahead ; block : weapon in front of the face ; aim : bow drawn ; horn : blows a horn ; sit : on the ground ; lie : flat on the back ; crawl : flat on the belly ; kneel : crouching ; none : normal again
+  - seconds=2 4 10 60 | for how long
+  @who
+pose | a pose for the selected NPC
+  > salute : hand to the forehead ; point : arm straight ahead ; raise : arm up ; present : weapon straight ahead ; block : weapon in front of the face ; aim : bow drawn ; horn : blows a horn ; sit : on the ground ; lie : flat on the back ; crawl : flat on the belly ; kneel : crouching ; none : normal again
+  - seconds=2 4 10 60 | for how long
+say/talk | a speech bubble over the head of the selected NPC
+  > "Hello"... : what he says
+  - seconds=3 5 10 | how long it stays
+chat | the selected NPC writes that in the chat
+  > "gg"... : what he writes
+
+== Recording: how they look
+army uniform | their armor in a colour (it protects as before)
+  > team : in the colour of their team ; @color : that colour ; off : their own armor
+  - pieces=*chestplate leggings boots helmet | only these pieces
+  @who
+army banner/banners/flag | a flag over the head
+  > team : in the colour of their team ; @color : that colour ; off : no flag
+  - share=5% 10% 25% 100% | how many of them
+  - count=1 3 5 | or a number of them
+  @who
+army glow | an outline you can see through walls
+  > team : in the colour of their team ; @color : that colour ; off : none
+  @who
+army size/scale | giants and dwarfs
+  > normal : as big as a player ; #0.5 1.5 2 3 5 8 : so many times as big
+  @who
+army nametags/tags | the names over their heads
+  > on : show them ; off : hide them ; hover : only when you look at one
+  @who
+army hearts | everybody's hearts under his name
+  > on : show them ; off : hide them
+army bodies | the fallen stay lying
+  > on : for a while ; off : no ; #30 60 120 300 : for so many seconds ; clear : take them away now
+
+== Single NPCs (for the ones you have selected)
+behavior/behaviour/b enable | they move about on their own
+behavior/behaviour/b disable | they stand still
+behavior/behaviour/b randomize | a random personality
+behavior/behaviour/b info | everything about what they do
+behavior/behaviour/b set/personality | gives them a personality
+  > @personality : which one
+behavior/behaviour/b save | saves this NPC's personality
+  > "guard" "shy" : its name
+behavior/behaviour/b probability | how likely they do something
+  > @action : what
+  > #0 10 25 50 100 : percent
+behavior/behaviour/b cooldown | how long they wait before they do it again
+  > @action : what
+  > 2-5 5-15 20-60 : seconds, from-to
+behavior/behaviour/b duration | how long they do it
+  > @action : what
+  > 1-3 3-8 10-30 : seconds, from-to
+behavior/behaviour/b toggle | do they ever do that?
+  > @action : what
+  >? on : yes ; off : no
+behavior/behaviour/b think | how often they think of something new
+  > 1-3 2-6 5-15 : seconds, from-to
+behavior/behaviour/b awareness | how far they notice others
+  > #6 12 24 64 : blocks
+behavior/behaviour/b lookspeed | how fast they turn their heads
+  > #5 12 25 60 : 1 to 60
+behavior/behaviour/b speed | how fast they walk
+  > #0.7 1 1.3 2 : 1 = like a player
+behavior/behaviour/b walkrange | how far they walk at a time
+  > 3-8 5-15 10-30 : blocks, from-to
+behavior/behaviour/b affinity | how much they like other NPCs
+  > #0 0.3 0.6 1 : 0 to 1
+personality list | all personalities
+personality info | what one is like
+  > @personality : which one
+look/camera stop | they look where they like again
+look/camera rotate | turns their heads
+  > #0 90 180 -90 : 0 = south, 90 = west, 180 = north, -90 = east
+  > #0 -30 30 90 : 0 = straight ahead, -90 = up, 90 = down
+look/camera player | they look at a player
+  >? @player : which one (nothing = you)
+look/camera npc | they look at an NPC
+  > @npc : which one
+look/camera @xyz | they look at that place
+jump | they jump
+  >? now : once ; toggle : again and again, or stop it
+jump hop | they hop for a while
+  >? #3 5 10 : seconds
+jump auto | do they jump on their own?
+  >? on : yes ; off : no
+sprint | do they sprint?
+  > on : yes ; off : no ; toggle : the other way round
+sprint auto | do they sprint on their own?
+  >? on : yes ; off : no
+sneak | do they sneak?
+  > on : yes ; off : no ; toggle : the other way round
+sneak spam | up and down, up and down
+  >? #2 4 10 : seconds
+sneak auto | do they sneak on their own?
+  >? on : yes ; off : no
+sprintjump | they run about, jumping
+  >? on : yes ; off : no
+swing | they swing their arm
+wave | they wave
+interact | they open a door or pull a lever next to them
+eat | they eat now
+hold | something in their hand
+  > @item : what
+hotbar | fills their hotbar
+  > "diamond_sword,bow,cobweb" : items, with commas
+use continuous/on/hold | they keep using what they hold: eat, block, draw a bow
+use once | they use it for a moment
+  >? #1 3 5 : seconds
+use stop/off | they stop
+wander radius | how far they walk about
+  > #10 20 50 100 : blocks
+wander center | the middle of the area they walk about in
+  >? here : where they stand ; @xyz : there
+wander home | how far away they turn back
+  > #20 50 100 : blocks ; off : never ; default : as in config.yml
+wander now | they walk somewhere now
+wander info | where and how far
+group set | friends: they look for each other
+  > "friends" "guards" : the name of the group
+group clear | no group any more
+group list | all groups
+sequence/seq list | everything you've recorded or written
+sequence/seq record | records what you do
+  > "walk1" : its name
+sequence/seq save/finish | ends the recording and saves it
+sequence/seq play | the selected NPCs do it
+  > @sequence : which one
+  + loop | again and again
+  + combine | along with what they do on their own
+sequence/seq stop | they stop
+sequence/seq create | an empty one, to write yourself
+  > "scene1" : its name
+sequence/seq add | adds a step
+  > @sequence : which one
+  > WAIT WALK LOOK JUMP SNEAK SPRINT SWING WAVE HOLD "WAIT 2-5"... : the step
+sequence/seq show | shows the steps
+  > @sequence : which one
+sequence/seq delete | deletes it
+  > @sequence : which one
+stop | the selected NPCs stop whatever they were told to do

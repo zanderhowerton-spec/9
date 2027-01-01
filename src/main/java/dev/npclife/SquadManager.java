@@ -251,7 +251,7 @@ final class SquadManager {
         if (stopped(s, a, opt, army, Kind.SHOW)) return;
         if (!(s instanceof Player p)) { LifeCommand.err(s, "Players only."); return; }
         for (String k : opt.keySet()) if (!List.of("trail", "height", "distance", "team", "army").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + AirShow.USAGE); return; }
-        if (badTrail(s, opt.get("trail"))) return;
+        if (!"show".equalsIgnoreCase(opt.get("trail")) && badTrail(s, opt.get("trail"))) return;   // (show = the colours that go with each figure)
         List<String> figures = new ArrayList<>();
         for (int i = 2; i < a.length; i++) {
             if (a[i].contains("=") || List.of("all", "selected", "start").contains(a[i].toLowerCase(Locale.ROOT))) continue;

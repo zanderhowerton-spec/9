@@ -101,73 +101,12 @@ final class ArmyCommand {
                 case "headweb", "headwebs" -> trap(s, a, "headweb", "Head webs");
                 case "deathchamber", "chamber", "death" -> trap(s, a, "chamber", "Death chamber");
                 case "torturechamber", "torture", "lid" -> trap(s, a, "torture-chamber", "Torture chamber");
-                default -> help(s);
+                default -> LifeCommand.err(s, "There's no command '/npcx army " + a[1] + "'. What you can type comes up while you type, and /npcx help explains it all.");
             }
         } catch (NumberFormatException ex) { LifeCommand.err(s, "Invalid number."); }
     }
 
-    private void help(CommandSender s) {
-        for (String l : new String[]{
-                "army spawn <1-100> <team> [type=normal|elytra|elytra:40,normal:60] [horse=yes|50%|20] [army=name] [kit=name|a:60,b:40] [mix=20/50/30] [style=random|aggressive|...] [formation=grid|circle|line] [spacing=2] [skin=true|false]",
-                "army select [army-or-team name] | army select near <radius> [name] [count=<n>]   <gray>- no name = EVERY army NPC, however many batches you spawned</gray>",
-                "army type <normal|elytra|elytra:40,normal:60> [team=..|army=..|all]   <gray>- change what kind of soldiers they are; elytra ones get an elytra + rockets</gray>",
-                "army fly circle [radius=40] [height=30] [seconds=0] [attack=yes|no] | army fly here | army fly <x y z> | army fly <player> | army fly land   [team=..|army=..|all]   <gray>- elytra soldiers only</gray>",
-                "army lineup [here|<x y z>] [size=<soldiers>] [width=<side by side>] [rows=<n>] [spacing=2] [gap=2.5] [face=front|me|<enemy>] [team=..|army=..|all] | lineup width|size|rows|spacing|gap|face <value> | lineup info|stop   <gray>- they stand in ranks and wait for the attack</gray>",
-                "army attack [enemyTeam|enemyArmy|player] [team=..|army=..|all]   <gray>- line-ups charge rank by rank, vultures come down on them</gray>",
-                "army vultures <enemyTeam|enemyArmy|player> [radius=18] [height=25] [team=..|army=..|all] | army vultures stop   <gray>- elytra soldiers circle over them until you say attack</gray>",
-                "army volley <enemy|here|x y z> [waves=3] [pause=2] [fire=yes] [spread=2.5] [team=..|army=..|all] | army volley stop   <gray>- everyone draws, holds and lets go together (here = where you look)</gray>",
-                "army ambush [<enemy>] [distance=10] [pose=lie|crouch] [team=..|army=..|all] | army ambush now|stop   <gray>- they lie down and wait, then jump at whoever comes close</gray>",
-                "army drop [here|<x y z>|<player>|<enemy>] [height=140] [radius=7] [trail=team] [team=..|army=..|all]   <gray>- elytra soldiers dive out of the sky and land in a ring</gray>",
-                "army torches on|off|soul|lantern|redstone|candle [share=50%] [team=..|army=..|all]   <gray>- at night: the light goes with them</gray>",
-                "army wall [blocks] [speed=slow|normal] [shields=yes|no] [team=..|army=..|all] | army wall stop   <gray>- a line-up walks forward in step, shields up</gray>",
-                "army warcry [text] | army chant <text> | army salute [seconds] | army bow [seconds] | army celebrate [seconds] [fireworks=no]   [team=..|army=..|all]",
-                "army mimic on|off [move=no] [team=..|army=..|all]   <gray>- they do everything you do</gray>",
-                "army write <text> [spacing=2] [team=..|army=..|all]   <gray>- they stand as letters on the ground</gray>",
-                "army pose <salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none> [seconds=..] [team=..|army=..|all]",
-                "army uniform <team|color|off> [pieces=chestplate,..] | army banner <team|color|off> [share=10%] | army glow <team|color|off> | army size <0.2-8|normal>   [team=..|army=..|all]",
-                "army nametags on|off|hover [team=..|army=..|all] | army hearts on|off | army bodies on|off|<seconds>|clear   <gray>- the fallen stay lying</gray>",
-                "army patrol [here|<x y z>|<player>] [radius=60] [height=25] [attack=yes|no] [rest=yes|no] [pairs=auto|yes|no] [team=..|army=..|all] | army patrol stop | info   <gray>- guard duty: elytra soldiers fly their rounds over an area (the others walk), go for enemies who come in, and are still at it after a restart</gray>",
-                "army fly <v|arrow|line|diamond|heart|star|...> [radius=50] [height=28] [spacing=3.2] [trail=..] [team=..|army=..|all]   <gray>- round and round in formation</gray>",
-                "army flyby [v|arrow|line|diamond|heart|...] [text=GG] [from=front|behind|left|right] [height=18] [passes=1] [trail=..] [team=..|army=..|all] | army flyby stop   <gray>- in formation over your head, or a word across the sky</gray>",
-                "army escort [me|<player>|<npcId>] [v|arrow|line|...] [trail=..] [team=..|army=..|all] | army escort stop   <gray>- bodyguards: over your head when you walk, at your wings when you fly</gray>",
-                "army airshow [v] [wheel] [helix] [cross] [heart] [star] [tornado] [burst] [halo] [trail=..] [team=..|army=..|all] | army airshow stop   <gray>- no figures named = the whole show</gray>",
-                "army airraid <enemyTeam|enemyArmy|player> [with=tnt|wind|potions|arrows|fireworks] [runs=2] [blocks=no] [then=home|attack] [team=..|army=..|all] | army airraid stop",
-                "army dogfight <enemyTeam|enemyArmy|player> [seconds=60] [team=..|army=..] | army dogfight stop   <gray>- a battle in the air between elytra soldiers</gray>",
-                "army trail <team|rainbow|red|blue|..|off|default> [team=..|army=..|all]   <gray>- coloured smoke behind elytra soldiers</gray>",
-                "army airstyle <mix|land|pass|mace|bow|default> [team=..|army=..|all]   <gray>- how elytra soldiers attack: down beside them, low and fast past them, a mace from high up, arrows from above</gray>",
-                "army horse on|off [share=50%|count=20] | set | mount | dismount | info   [armor=none|leather|copper|iron|gold|diamond|netherite] [saddle=yes|no] [color=..] [markings=..] [kind=horse|skeleton|zombie|donkey|mule|camel] [speed=10] [jump=2.2] [health=30] [team=..|army=..|all]   <gray>- soldiers on horseback</gray>",
-                "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
-                "army kit armormix <kit> iron:1-2 [netherite:0-1] | off   <gray>- random armor pieces swapped to another material each time it's put on</gray>",
-                "army kit load <kit> [player] [mixed] | kit load undo   <gray>- put a kit into your (or a player's) inventory</gray>",
-                "army kit shulker <kit> [player] [color] [copies=n] [mixed]   <gray>- the kit packed into shulker boxes</gray>",
-                "army respawn [team]   <gray>- bring back every dead army NPC at its spawn point, with its kit</gray>",
-                "army remove <team|all> | army list | army vulnerable on|off | army names [reload|refill|fix]   <gray>- names + skins of real accounts with real (non-default) skins; fix renames soldiers that have a default skin</gray>",
-                "army leader set <team|army> <player|npcId|me> | clear <team|army> | list   <gray>- ONE leader per team/army</gray>",
-                "army save <name> [team=<team>|army=<army>|all] | army load <name> [here|original] [team=..] [army=..] [formation=saved|grid|circle|line] [dupes] | army saves | army deletesave <name>   <gray>- keep an army (names, skins, skills, kits) and spawn it back any time</gray>",
-                "army surround <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>|all] [size=<blocks>] | army surround stop | army surround size [blocks|auto] | army surround set <setting> <value> | army surround settings | army surround reset   <gray>- ring round the enemy leader where they stand, no attacking; they can walk out</gray>",
-                "army follow [me|player|npcId] [team=<yours>|army=<yours>|all] [size=<blocks>] | army follow stop | army follow size [blocks|auto] | army follow set|settings|reset   <gray>- the army rings round its leader and comes along, no attacking</gray>",
-                "army wander [team=<name>|army=<name>|all] [radius=20] [here] [busy=calm|normal|busy] | army wander stop [team=..|army=..|all]   <gray>- go about their day in an area (still fight enemies)</gray>",
-                "army nodeaggro on|off|default [team=..|army=..|all]   <gray>- on: never back off to heal, never give up a chase</gray>",
-                "army tp <here|player|x y z> [team=..|army=..|all] [near=<radius>] [count=<n>] [formation=keep|grid|circle|line] [spacing=2]   <gray>- teleport soldiers (no team/army = the selection)</gray>",
-                "army info [team|army]   <gray>- soldier count, alive/dead, leaders, kits, names</gray>",
-                "army refresh [team=..|army=..|all] [names]   <gray>- bring existing soldiers up to date (kit + armor mix, names/skins)</gray>",
-                "army remove near <radius> [team|army] [count=<n>] | army remove selected",
-                "army names reroll [team=..|army=..|all]   <gray>- everyone gets a new real name + unique skin</gray>",
-                "army retreat [team=<yours>|army=<yours>|all] [from=<enemyTeam|enemyArmy|player>] [distance=40] | army retreat stop   <gray>- run (sprint-jump / a pearl) away from the enemy</gray>",
-                "army leavechance [0-100]   <gray>- % chance a killed NPC leaves the game 1 s after dying</gray>",
-                "army headweb [0-100|on|off|default] [team=..|army=..|all]   <gray>- how likely they go for a web in your head when they hit you against a wall (no group = everybody)</gray>",
-                "army deathchamber on|off|<0-100>|default [team=..|army=..|all]   <gray>- blocks round someone who hangs in a head web</gray>",
-                "army torturechamber on|off|<0-100>|default [team=..|army=..|all]   <gray>- a lid over someone in a one-block hole</gray>",
-                "army route create|add|undo|list|show|delete <name> [x y z]   <gray>- waypoints (add = where you stand)</gray>",
-                "army march <route|here|x y z> [loop] [style=coordinated|normal|scattered] [formation=<name>|random] [spacing=2] [speed=walk|jog|sprint|sprintjump] [team=..] [all] [keephome]",
-                "army march stop|pause|resume|status|formations   <gray>- formations: column, file, double, line, wide, staggered, wedge, vee, echelon, box, diamond, square, ring, blob, scatter</gray>",
-                "army spread <sparse|normal|dense|blocks> [radius=40] [team=..]   <gray>- spread the army out around you (valid, open spots only)</gray>",
-                "army charge <enemyTeam|enemyArmy|player> [team=<yours>|army=<yours>]   <gray>- charge an enemy team or army; most sprint-jump on the way</gray>",
-                "army speech [seconds] [radius=40] [intensity=low|normal|high] [spread=sparse|normal|dense|blocks] [team=..]  |  army speech density <sparse|normal|dense|blocks>   <gray>- the army faces you and cheers (army speech stop)</gray>",
-                "army skill set <0-100> | mix <20/50/30> | style <name|random>   [team=..|army=..|all]   <gray>- no group = the selected NPCs</gray>",
-                "team create|delete|list|info|add|remove|hostile   <gray>- put players and NPCs in teams, mark teams as enemies</gray>"})
-            LifeCommand.say(s, "<white>/npcx " + l);
-    }
+    private void help(CommandSender s) { lc.manual.help(s, new String[0]); }
 
     // ------------------------------------------------------------------ helpers
     List<LifeTrait> armyMembers(String team) {
@@ -512,7 +451,7 @@ final class ArmyCommand {
         LifeCommand.say(s, f.delete() ? "Deleted saved army <white>" + saveId(a[2]) + "</white>." : "Could not delete it.");
     }
 
-    private List<String> saveNames() {
+    List<String> saveNames() {
         List<String> out = new ArrayList<>();
         File[] fs = savesDir().listFiles((d, n) -> n.endsWith(".yml"));
         if (fs != null) for (File f : fs) out.add(f.getName().replace(".yml", ""));
@@ -1879,163 +1818,7 @@ final class ArmyCommand {
     }
 
     // ------------------------------------------------------------------ tab completion
-    private void groups(List<String> out) { for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
 
-    /** Suggestions for battles, duels, scenes and poses. */
-    List<String> tabShow(String[] a) {
-        List<String> out = new ArrayList<>(), groups = new ArrayList<>(pl.teams().names());
-        groups.addAll(armyNames());
-        String sub = a[0].toLowerCase(Locale.ROOT);
-        switch (sub) {
-            case "battle" -> {
-                if (a.length == 2) out.addAll(List.of("start", "again", "reset", "stop", "report"));
-                else if (a[1].equalsIgnoreCase("start")) { if (a.length <= 4) out.addAll(groups); else out.addAll(List.of("countdown=5", "rounds=3", "length=120", "king=yes", "lineup=no", "width=20", "distance=50", "time=300")); }
-            }
-            case "duel" -> { if (a.length <= 3) { out.addAll(groups); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); if (a.length == 2) out.add("stop"); } else out.addAll(List.of("ring=no", "countdown=3", "length=60", "then=battle")); }
-            case "scene" -> {
-                if (a.length == 2) out.addAll(List.of("save", "reset", "list", "delete"));
-                else if (a.length == 3 && !a[1].equalsIgnoreCase("save")) out.addAll(pl.scenes().names());
-                else if (a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all", "radius=80")); groups(out); }
-            }
-            case "pose" -> { if (a.length == 2) out.addAll(Poses.NAMES); else out.add("seconds=4"); }
-            case "clean" -> out.addAll(List.of("on", "off"));
-            case "boss" -> { if (a.length == 2) out.add("off"); out.addAll(List.of("health=300", "size=2.5", "damage=1.5", "color=purple")); }
-            default -> { }
-        }
-        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
-        out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
-        return new ArrayList<>(new LinkedHashSet<>(out));
-    }
 
-    /** Suggestions for what flies. */
-    private void tabAir(String[] a, List<String> out) {
-        List<String> foes = new ArrayList<>(pl.teams().names()), smoke = new ArrayList<>(List.of("trail=team", "trail=rainbow", "trail=red", "trail=blue", "trail=white"));
-        foes.addAll(armyNames());
-        for (Player p : Bukkit.getOnlinePlayers()) foes.add(p.getName());
-        boolean first = a.length == 3;
-        switch (a[1].toLowerCase(Locale.ROOT)) {
-            case "patrol", "guard" -> { if (first) { out.addAll(List.of("here", "stop", "info")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); } out.addAll(List.of("radius=60", "height=25", "attack=no", "rest=no", "pairs=yes", "pairs=no", "all")); }
-            case "flyby" -> { if (first) out.add("stop"); out.addAll(Shapes.NAMES); out.addAll(List.of("text=", "from=front", "from=behind", "from=left", "from=right", "height=18", "passes=2", "spacing=3.2", "speed=1.15", "all")); out.addAll(smoke); }
-            case "escort" -> { if (first) { out.addAll(List.of("me", "stop")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); } out.addAll(Shapes.NAMES); out.addAll(List.of("spacing=3.6", "height=11", "all")); out.addAll(smoke); }
-            case "airshow" -> { if (first) out.add("stop"); out.addAll(AirShow.FIGURES); out.addAll(List.of("height=26", "distance=42", "trail=show", "all")); out.addAll(smoke); }
-            case "airraid" -> { if (first) { out.add("stop"); out.addAll(foes); } else { for (String l : SquadManager.LOADS) out.add("with=" + l); out.addAll(List.of("runs=2", "height=18", "blocks=yes", "then=attack", "all")); out.addAll(smoke); } }
-            case "dogfight" -> { if (first) { out.add("stop"); out.addAll(foes); } else out.add("seconds=60"); }
-            case "trail", "smoke" -> { if (first) { out.addAll(List.of("off", "team", "rainbow", "default")); out.addAll(Paint.names()); } out.add("all"); }
-            case "airstyle" -> { if (first) { out.addAll(AirStrike.STYLES); out.add("default"); } out.add("all"); }
-            case "volley" -> { if (first) { out.addAll(List.of("here", "stop")); out.addAll(foes); } else out.addAll(List.of("waves=3", "pause=2", "fire=yes", "spread=2.5", "all")); }
-            case "torches" -> { if (first) { out.addAll(List.of("on", "off")); out.addAll(TorchManager.KINDS); } out.addAll(List.of("share=50%", "all")); }
-            case "ambush" -> { if (first) { out.addAll(List.of("now", "stop")); out.addAll(foes); } out.addAll(List.of("distance=10", "pose=crouch", "all")); }
-            case "drop" -> { if (first) { out.add("here"); out.addAll(foes); } out.addAll(List.of("height=140", "radius=7", "trail=rainbow", "all")); }
-            case "mimic" -> { if (first) out.addAll(List.of("on", "off")); out.addAll(List.of("move=no", "all")); }
-            case "celebrate" -> out.addAll(List.of("10", "fireworks=no", "all"));
-            case "salute", "bow", "warcry", "chant", "write" -> out.add("all");
-            case "wall" -> { if (first) out.addAll(List.of("20", "40", "stop")); out.addAll(List.of("speed=slow", "speed=normal", "shields=no", "all")); }
-            case "pose" -> { if (first) out.addAll(Poses.NAMES); out.addAll(List.of("seconds=4", "all")); }
-            case "glow", "uniform", "banner" -> { if (first) { out.addAll(List.of("team", "off")); out.addAll(Paint.names()); } if (a[1].equalsIgnoreCase("banner")) out.addAll(List.of("share=10%", "count=5")); if (a[1].equalsIgnoreCase("uniform")) out.add("pieces=chestplate"); out.add("all"); }
-            case "nametags" -> { if (first) out.addAll(List.of("on", "off", "hover")); out.add("all"); }
-            case "size" -> { if (first) out.addAll(List.of("normal", "0.5", "1.5", "2", "3", "5")); out.add("all"); }
-            case "hearts" -> { out.addAll(List.of("on", "off")); return; }
-            case "bodies" -> { out.addAll(List.of("on", "off", "30", "120", "clear")); return; }
-            case "fly" -> { if (first) { out.addAll(Shapes.NAMES); out.remove("circle"); out.add("circle"); } else if (Shapes.parse(a[2]) != null && !a[2].equalsIgnoreCase("circle")) { out.addAll(List.of("radius=50", "height=28", "spacing=3.2", "speed=1.0")); out.addAll(smoke); } }
-            default -> { return; }
-        }
-        groups(out);
-    }
 
-    List<String> tab(String[] a) {
-        List<String> out = new ArrayList<>();
-        if (a.length >= 3) tabAir(a, out);
-        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "volley", "ambush", "drop", "torches", "wall", "warcry", "chant", "salute", "bow", "celebrate", "mimic", "write", "pose", "glow", "uniform", "banner", "size", "nametags", "hearts", "bodies", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
-        else if (a.length == 3) {
-            switch (a[1].toLowerCase(Locale.ROOT)) {
-                case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }
-                case "route" -> out.addAll(List.of("create", "add", "undo", "list", "show", "delete"));
-                case "speech" -> out.addAll(List.of("stop", "density"));
-                case "spread" -> out.addAll(List.of("sparse", "normal", "dense"));
-                case "leader" -> out.addAll(List.of("set", "clear", "list"));
-                case "follow" -> { out.addAll(List.of("me", "stop", "size", "set", "settings", "reset", "team=", "army=", "all")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
-                case "retreat" -> out.addAll(List.of("stop", "team=", "army=", "all", "from=", "distance="));
-                case "nodeaggro" -> out.addAll(List.of("on", "off", "default"));
-                case "headweb" -> { out.addAll(List.of("0", "20", "40", "60", "80", "100", "on", "off", "default")); groups(out); }
-                case "deathchamber", "torturechamber" -> { out.addAll(List.of("on", "off", "50", "100", "default")); groups(out); }
-                case "type" -> out.addAll(List.of("normal", "elytra", "elytra:50,normal:50"));
-                case "fly" -> { out.addAll(List.of("circle", "here", "land")); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
-                case "lineup", "line" -> { out.addAll(List.of("here", "width", "size", "rows", "spacing", "gap", "face", "info", "stop", "all", "width=10", "size=50", "face=me")); groups(out); }
-                case "attack" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); out.add("all"); groups(out); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
-                case "vultures", "vulture" -> { out.add("stop"); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
-                case "horse", "horses" -> out.addAll(List.of("on", "off", "set", "mount", "dismount", "info"));
-                case "tp", "teleport" -> { out.add("here"); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
-                case "wander" -> out.addAll(List.of("stop", "team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
-                case "surround" -> { out.addAll(List.of("stop", "size", "set", "settings", "reset")); out.addAll(pl.teams().names()); out.addAll(armyNames()); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
-                case "leavechance" -> out.addAll(List.of("0", "33.3", "50", "100"));
-                case "names" -> out.addAll(List.of("reload", "refill", "fix", "reroll"));
-                case "info" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
-                case "refresh", "update" -> out.addAll(List.of("all", "names", "team=", "army="));
-                case "load", "deletesave" -> out.addAll(saveNames());
-                case "save" -> { out.addAll(saveNames()); }
-                case "charge" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); }
-                case "kit" -> out.addAll(List.of("save", "apply", "list", "delete", "armormix", "load", "shulker"));
-                case "skill" -> out.addAll(List.of("set", "mix", "style"));
-                case "vulnerable" -> out.addAll(List.of("on", "off"));
-                case "remove", "select", "respawn" -> { out.addAll(pl.teams().names()); out.addAll(armyNames()); if (a[1].equalsIgnoreCase("remove")) out.addAll(List.of("all", "near", "selected")); if (a[1].equalsIgnoreCase("select")) out.add("near"); }
-                default -> { }
-            }
-        } else if (a.length == 4 && a[1].equalsIgnoreCase("kit")) { out.addAll(pl.kits().names()); if (a[2].equalsIgnoreCase("load")) out.add("undo"); }
-        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && (a[2].equalsIgnoreCase("armormix") || a[2].equalsIgnoreCase("mix")))
-            out.addAll(List.of("off", "iron:1", "iron:1-2", "diamond:1", "netherite:0-1", "chainmail:1", "golden:1", "leather:1"));
-        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && (a[2].equalsIgnoreCase("load") || a[2].equalsIgnoreCase("give"))) { out.add("mixed"); for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName()); }
-        else if (a.length >= 5 && a[1].equalsIgnoreCase("kit") && a[2].toLowerCase(Locale.ROOT).startsWith("shulker")) {
-            out.addAll(List.of("copies=", "mixed", "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"));
-            for (Player op : Bukkit.getOnlinePlayers()) out.add(op.getName());
-        }
-        else if (a.length == 4 && a[1].equalsIgnoreCase("spawn")) out.addAll(pl.teams().names());
-        else if (a.length >= 4 && (a[1].equalsIgnoreCase("tp") || a[1].equalsIgnoreCase("teleport"))) {
-            out.addAll(List.of("all", "near=", "count=", "formation=keep", "formation=grid", "formation=circle", "formation=line", "spacing="));
-            for (String t : pl.teams().names()) out.add("team=" + t);
-            for (String ar : armyNames()) out.add("army=" + ar);
-        }
-        else if (a.length == 4 && a[1].equalsIgnoreCase("lineup") && List.of("width", "size", "rows", "spacing", "gap", "face", "set").contains(a[2].toLowerCase(Locale.ROOT))) {
-            switch (a[2].toLowerCase(Locale.ROOT)) {
-                case "width" -> out.addAll(List.of("auto", "5", "10", "20", "25"));
-                case "size" -> out.addAll(List.of("all", "10", "25", "50", "100"));
-                case "rows" -> out.addAll(List.of("1", "2", "4", "5"));
-                case "face" -> { out.addAll(List.of("me", "front")); out.addAll(pl.teams().names()); out.addAll(armyNames()); }
-                case "set" -> out.addAll(List.of("width", "size", "rows", "spacing", "gap", "face"));
-                default -> out.addAll(List.of("1.5", "2", "3", "4"));
-            }
-        }
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("lineup")) { out.addAll(List.of("size=", "width=", "rows=", "spacing=", "gap=", "face=me", "all")); for (String t : pl.teams().names()) out.add("face=" + t); groups(out); }
-        else if (a.length >= 4 && (a[1].equalsIgnoreCase("attack") || a[1].equalsIgnoreCase("vultures"))) { if (a[1].equalsIgnoreCase("vultures")) out.addAll(List.of("radius=18", "height=25")); out.add("all"); groups(out); }
-        else if (a.length >= 4 && (a[1].equalsIgnoreCase("horse") || a[1].equalsIgnoreCase("horses"))) {
-            if (List.of("on", "set").contains(a[2].toLowerCase(Locale.ROOT)) || a[2].contains("=")) out.addAll(MountSpec.tab());
-            if (a[2].equalsIgnoreCase("on")) out.addAll(List.of("share=50%", "count=20"));
-            out.add("all"); groups(out);
-        }
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("fly")) {
-            if (a[2].equalsIgnoreCase("circle")) out.addAll(List.of("radius=40", "height=30", "seconds=60", "attack=no"));
-            out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar);
-        }
-        else if (a.length >= 4 && (a[1].equalsIgnoreCase("nodeaggro") || a[1].equalsIgnoreCase("type"))) { out.add("all"); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("wander")) out.addAll(List.of("team=", "army=", "all", "radius=", "here", "busy=calm", "busy=normal", "busy=busy"));
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("load")) out.addAll(List.of("here", "original", "team=", "army=", "formation=saved", "formation=grid", "formation=circle", "formation=line", "spacing=", "dupes"));
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all")); for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
-        else if (a.length == 4 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set")) out.addAll(RING_KEYS);
-        else if (a.length == 5 && (a[1].equalsIgnoreCase("surround") || a[1].equalsIgnoreCase("follow")) && a[2].equalsIgnoreCase("set"))
-            out.addAll(ringKey(a[3]).equals("messiness") ? List.of("0", "0.1", "0.2", "0.4", "0.7", "1") : ringKey(a[3]).equals("radius") ? List.of("auto", "4", "6", "8", "12") : List.of("1.5", "2", "3"));
-        else if (a.length >= 4 && a[1].equalsIgnoreCase("march")) {
-            out.addAll(List.of("style=coordinated", "style=normal", "style=scattered", "loop", "all", "keephome", "spacing=", "speed=walk", "speed=jog",
-                    "speed=sprint", "speed=sprintjump", "team="));
-            for (String f : MarchManager.FORMATIONS) out.add("formation=" + f);
-            out.add("formation=random");
-        }
-        else if (a.length >= 5 && a[1].equalsIgnoreCase("spawn")) out.addAll(Arrays.asList("type=normal", "type=elytra", "type=elytra:50,normal:50", "army=", "kit=", "mix=", "style=", "formation=", "spacing=", "skin=", "horse=yes", "horse=50%"));
-        if (a.length >= 5 && a[1].equalsIgnoreCase("spawn") && Arrays.stream(a).anyMatch(x -> x.startsWith("horse="))) out.addAll(MountSpec.tab());
-        String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
-        if (a.length >= 4 && List.of("charge", "surround", "follow", "retreat", "speech", "spread", "march", "wander", "refresh", "update", "headweb", "deathchamber", "torturechamber").contains(sub) && !a[2].equalsIgnoreCase("set")
-                || a.length >= 5 && sub.equals("skill")) { out.add("all"); groups(out); }
-        if (a.length >= 5 && List.of("remove", "select").contains(sub) && a[2].equalsIgnoreCase("near")) { out.add("count="); groups(out); }
-        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
-        out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
-        return new ArrayList<>(new LinkedHashSet<>(out));
-    }
 }

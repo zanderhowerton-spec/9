@@ -24,8 +24,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 final class LifeCommand implements TabExecutor {
-    private static final List<String> SUBS = List.of("battle", "duel", "boss", "scene", "pose", "say", "chat", "clean", "select", "behavior", "personality", "look", "jump", "sprint",
-            "sneak", "eat", "army", "horse", "team", "combat", "sprintjump", "use", "group", "sequence", "wander", "interact", "swing", "wave", "hold", "hotbar", "stop", "debug", "reload", "help");
     private static final List<String> BEH = List.of("enable", "disable", "randomize", "set", "personality", "info", "save",
             "probability", "cooldown", "duration", "toggle", "think", "awareness", "lookspeed", "speed", "affinity", "walkrange");
 
@@ -37,7 +35,10 @@ final class LifeCommand implements TabExecutor {
     private final TeamCommand teamCmd;
     private final CombatCommand combatCmd;
 
-    LifeCommand(NPCLifePlugin pl) { this.pl = pl; this.army = new ArmyCommand(pl, this); this.teamCmd = new TeamCommand(pl, this); this.combatCmd = new CombatCommand(pl, this); }
+    final Manual manual;
+    private final Autofill fill;
+
+    LifeCommand(NPCLifePlugin pl) { this.pl = pl; this.army = new ArmyCommand(pl, this); this.teamCmd = new TeamCommand(pl, this); this.combatCmd = new CombatCommand(pl, this); this.manual = new Manual(pl); this.fill = new Autofill(pl, manual, army); }
 
     /** The sender's multi-selection (null = none). */
     Set<Integer> selection(CommandSender s) { return selections.get(key(s)); }
@@ -126,7 +127,8 @@ final class LifeCommand implements TabExecutor {
                                 + " active: " + t.brain().describe());
                 }
                 case "reload" -> { pl.reload(); say(s, "Reloaded config and personalities."); }
-                default -> help(s);
+                case "help", "?", "commands" -> manual.help(s, Arrays.copyOfRange(a, 1, a.length));
+                default -> { err(s, "There's no command '/npcx " + a[0] + "'. What you can type comes up while you type, and /npcx help explains it all."); }
             }
         } catch (NumberFormatException ex) { err(s, "Invalid number."); }
         catch (IllegalArgumentException ex) { err(s, String.valueOf(ex.getMessage())); }
@@ -186,39 +188,7 @@ final class LifeCommand implements TabExecutor {
         say(s, on ? "Clean screen: no name tags on NPCs, nobody \"left the game\", no messages from guards." : "Name tags and messages are back.");
     }
 
-    private void help(CommandSender s) {
-        say(s, "<yellow>Commands</yellow> (alias /npcx):");
-        for (String l : new String[]{
-                "select all | near <radius> | ids 1,2,3 | clear   <gray>- multi-NPC selection</gray>",
-                "behavior enable|disable|randomize|info",
-                "behavior set <personality>   <gray>(energetic lazy nervous curious social explorer default + saved)</gray>",
-                "behavior probability <action> <0-100> | cooldown <action> <min-max> | duration <action> <min-max>",
-                "behavior toggle <action> [on|off] | think <min-max> | awareness <n> | lookspeed <n> | speed <n> | walkrange <min-max> | affinity <0-1>",
-                "behavior save <name>   <gray>- save this NPC's setup as a personality</gray>",
-                "personality list|info <name>",
-                "look <x> <y> <z> | rotate <yaw> <pitch> | player <name> | npc <id> | stop",
-                "jump now|toggle|hop <sec>|auto [on|off]   sprint on|off|toggle|auto   sneak on|off|toggle|spam [sec]|auto",
-                "wander radius <n> | center [here|x y z] | now | info",
-                "army spawn|select|kit|respawn|remove|list ...   <gray>- spawn 1-100 NPCs as an army (see /npcx army)</gray>",
-                "team create|add|hostile|list|info ...   <gray>- teams for players and NPCs (see /npcx team)</gray>",
-                "combat on|off|info|target|test|selftest ...   <gray>- PvP AI (see /npcx combat)</gray>",
-                "army route ... | army march <route|here|x y z> ... | army speech [seconds]   <gray>- march the army, give speeches</gray>",
-                "battle start <team|army> <team|army> [countdown=5] [rounds=3] [king=yes] [length=180] [lineup=yes|no] [width=20] [distance=50] [time=300] | battle again | reset | stop | report   <gray>- both line up, countdown, horn, charge, bars, a winner</gray>",
-                "boss [name] [health=300] [size=2.5] [damage=1.5] [color=purple] | boss off   <gray>- the selected NPC becomes a giant with a health bar on top of the screen</gray>",
-                "duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [length=60] [then=battle] | duel stop   <gray>- two champions, everybody else in a ring round them</gray>",
-                "scene save <name> | scene reset [name] | scene list | delete   <gray>- everybody back to where he stood, alive, for another take</gray>",
-                "pose salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none [seconds=..] | say <text> | chat <text>   <gray>- for the selected NPCs</gray>",
-                "clean on|off   <gray>- no name tags, no \"left the game\" while you record</gray>",
-                "eat   <gray>- eat now (also happens automatically when the NPC gets hungry)</gray>",
-                "sprintjump [on|off]   <gray>- sprint + jump continuously while travelling</gray>",
-                "use continuous|once [sec]|stop   <gray>- hold right-click on the held item (eat/drink/block/bow pose)</gray>",
-                "group set <name> | clear | list   <gray>- group members seek each other out</gray>",
-                "sequence list|show <n>|create <n>|add <n> <step>|delete <n>|record <n>|save|play <n> [loop] [combine]|stop",
-                "wander home <blocks|off|default>   <gray>- return-to-spawn distance</gray>",
-                "interact | swing | wave | hold <item> | hotbar <item,item,...> | stop | debug | reload",
-                "<gray>Actions: " + Arrays.stream(ActionType.values()).map(x -> x.name().toLowerCase(Locale.ROOT)).collect(Collectors.joining(", ")) + "</gray>"})
-            say(s, "<white>/npcx " + l);
-    }
+    private void help(CommandSender s) { manual.help(s, new String[0]); }
 
     // ------------------------------------------------------------------ selection
     private void select(CommandSender s, String[] a) {
@@ -550,38 +520,5 @@ final class LifeCommand implements TabExecutor {
 
     // ------------------------------------------------------------------ tab completion
     @Override
-    public List<String> onTabComplete(CommandSender s, Command c, String label, String[] a) {
-        if (a.length >= 2 && a[0].equalsIgnoreCase("army")) return army.tab(a);
-        if (a.length >= 2 && a[0].equalsIgnoreCase("horse")) { String[] b = new String[a.length + 1]; b[0] = "army"; System.arraycopy(a, 0, b, 1, a.length); return army.tab(b); }
-        if (a.length >= 2 && a[0].equalsIgnoreCase("team")) return teamCmd.tab(a);
-        if (a.length >= 2 && a[0].equalsIgnoreCase("combat")) return combatCmd.tab(a);
-        if (a.length >= 2 && List.of("battle", "duel", "boss", "scene", "pose", "clean").contains(a[0].toLowerCase(Locale.ROOT))) return army.tabShow(a);
-        List<String> out = new ArrayList<>();
-        if (a.length == 1) out.addAll(SUBS);
-        else if (a.length == 2) {
-            switch (a[0].toLowerCase(Locale.ROOT)) {
-                case "select" -> out.addAll(List.of("all", "near", "ids", "clear"));
-                case "behavior", "b" -> out.addAll(BEH);
-                case "personality" -> out.addAll(List.of("list", "info"));
-                case "look" -> out.addAll(List.of("rotate", "player", "npc", "stop"));
-                case "jump" -> out.addAll(List.of("now", "toggle", "hop", "auto"));
-                case "sprint" -> out.addAll(List.of("on", "off", "toggle", "auto"));
-                case "sneak" -> out.addAll(List.of("on", "off", "toggle", "spam", "auto"));
-                case "wander" -> out.addAll(List.of("radius", "center", "home", "now", "info"));
-                case "use" -> out.addAll(List.of("continuous", "once", "stop"));
-                case "group" -> out.addAll(List.of("set", "clear", "list"));
-                case "sequence", "seq" -> out.addAll(List.of("list", "show", "create", "add", "delete", "record", "save", "play", "stop"));
-                case "sprintjump" -> out.addAll(List.of("on", "off"));
-                default -> { }
-            }
-        } else if (a.length == 3 && a[0].equalsIgnoreCase("behavior")) {
-            switch (a[1].toLowerCase(Locale.ROOT)) {
-                case "set", "personality" -> out.addAll(pl.personalities().names());
-                case "probability", "cooldown", "duration", "toggle" -> { for (ActionType t : ActionType.values()) out.add(t.name().toLowerCase(Locale.ROOT)); }
-                default -> { }
-            }
-        } else if (a.length == 3 && a[0].equalsIgnoreCase("personality") && a[1].equalsIgnoreCase("info")) out.addAll(pl.personalities().names());
-        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
-        return out.stream().filter(x -> x.toLowerCase(Locale.ROOT).startsWith(last)).collect(Collectors.toList());
-    }
+    public List<String> onTabComplete(CommandSender s, Command c, String label, String[] a) { return s.hasPermission("npclife.use") ? new ArrayList<>(fill.complete(s, a).keySet()) : List.of(); }
 }

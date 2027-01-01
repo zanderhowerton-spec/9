@@ -168,14 +168,4 @@ final class MountSpec {
         return null;
     }
 
-    static List<String> tab() {
-        List<String> out = new ArrayList<>();
-        for (String a : ARMORS) out.add("armor=" + a);
-        out.addAll(List.of("saddle=yes", "saddle=no"));
-        for (String c : COLORS) out.add("color=" + c);
-        for (String m : MARKINGS) out.add("markings=" + m);
-        for (String k : KINDS) out.add("kind=" + k);
-        out.addAll(List.of("speed=10", "jump=2.2", "health=30"));
-        return out;
-    }
 }

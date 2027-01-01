@@ -20,14 +20,7 @@ final class TeamCommand {
 
     TeamCommand(NPCLifePlugin pl, LifeCommand lc) { this.pl = pl; this.lc = lc; }
 
-    private void help(CommandSender s) {
-        for (String l : new String[]{
-                "team create <name> | delete <name> | list | info <name>",
-                "team add <name> me|<player>|selected|army|near <radius>   <gray>(remove works the same way)</gray>",
-                "team hostile <teamA> <teamB> [on|off]   <gray>- teams that are enemies fight each other</gray>",
-                "team color <team|army> <red|blue|lime|..>   <gray>- for smoke, glow, uniforms, banners and bars</gray>"})
-            LifeCommand.say(s, "<white>/npcx " + l);
-    }
+    private void help(CommandSender s) { lc.manual.help(s, new String[]{"team"}); }
 
     void handle(CommandSender s, String[] a) {
         if (a.length < 2) { help(s); return; }
@@ -132,18 +125,4 @@ final class TeamCommand {
         return n;
     }
 
-    List<String> tab(String[] a) {
-        List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("create", "delete", "list", "info", "add", "remove", "hostile", "color"));
-        else if (a.length == 3 && !a[1].equalsIgnoreCase("create") && !a[1].equalsIgnoreCase("list")) out.addAll(pl.teams().names());
-        else if (a.length == 4 && (a[1].equalsIgnoreCase("add") || a[1].equalsIgnoreCase("remove"))) {
-            out.addAll(List.of("me", "selected", "army", "near"));
-            for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
-        } else if (a.length == 4 && a[1].equalsIgnoreCase("hostile")) out.addAll(pl.teams().names());
-        else if (a.length == 5 && a[1].equalsIgnoreCase("hostile")) out.addAll(List.of("on", "off"));
-        else if (a.length == 4 && a[1].equalsIgnoreCase("color")) out.addAll(Paint.names());
-        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
-        out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
-        return out;
-    }
 }

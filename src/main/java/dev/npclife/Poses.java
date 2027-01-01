@@ -87,7 +87,7 @@ final class Poses {
             Location at = p.getLocation();
             switch (pose) {
                 case "sit" -> t.getNPC().getOrAddTrait(SitTrait.class).setSitting(at);
-                case "lie" -> { p.setVelocity(new org.bukkit.util.Vector()); p.setGravity(false); p.teleport(at.add(0, 0.13, 0)); t.getNPC().getOrAddTrait(SleepTrait.class).setSleeping(at); }   // (on the ground, not half in it)
+                case "lie" -> { p.setVelocity(new org.bukkit.util.Vector()); p.setGravity(false); t.getNPC().getOrAddTrait(SleepTrait.class).setSleeping(at); final Location up = at.clone().add(0, 0.13, 0); for (int k : new int[]{1, 5}) NPCLifePlugin.later(k, () -> { if ("lie".equals(now.get(t.getNPC().getId())) && t.getNPC().getEntity() instanceof Player q) { q.setVelocity(new org.bukkit.util.Vector()); q.teleport(up); } }); }   // (on the ground, not half in it)
                 case "crawl" -> p.setPose(Pose.SWIMMING, true);
                 default -> b.setManualSneak(true);
             }

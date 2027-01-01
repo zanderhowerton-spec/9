@@ -65,7 +65,8 @@ final class BattleManager {
         int round = 1, left;
         long since, began, ended;
         double length, force = 1;                                                    // about how long it should take (seconds), and how much harder the hits are to get there
-        boolean madeEnemies, last, decided, kings;
+        boolean madeEnemies, last, decided, kings, close;
+        final int[] alive = new int[2];                                              // how many are left on each side
         LineupManager.Line[] line = new LineupManager.Line[2];
         final Map<UUID, Score> scores = new LinkedHashMap<>();
         final Map<UUID, UUID> hitBy = new HashMap<>();
@@ -86,7 +87,7 @@ final class BattleManager {
     private static String nice(String s) { return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1); }
 
     // ------------------------------------------------------------------ /npcx battle
-    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
+    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [close=yes] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
 
     void command(CommandSender s, String[] a, ArmyCommand army) {
         String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
@@ -121,7 +122,7 @@ final class BattleManager {
         if (a.length < 4 || a[2].contains("=") || a[3].contains("=")) { LifeCommand.err(s, USAGE); return; }
         if (now != null) { LifeCommand.err(s, "There's a battle going on already (" + nice(now.side[0].name) + " against " + nice(now.side[1].name) + "). /npcx battle stop"); return; }
         Map<String, String> opt = ArmyCommand.options(a, 4);
-        for (String k : opt.keySet()) if (!List.of("countdown", "rounds", "best", "lineup", "width", "distance", "time", "length", "king").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
+        for (String k : opt.keySet()) if (!List.of("countdown", "rounds", "best", "lineup", "width", "distance", "time", "length", "king", "close").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
         int count, rounds, width;
         double distance, length;
         long limit;
@@ -161,6 +162,7 @@ final class BattleManager {
         for (Side x : sd) { x.began = alive(x).size(); x.bar = BossBar.bossBar(Component.empty(), 1f, x.paint.bar, BossBar.Overlay.PROGRESS); }
         if (was != null) plugin.scenes().drop(was.scene);
         b.length = length;
+        b.close = List.of("yes", "on", "true").contains(opt.getOrDefault("close", "no").toLowerCase(Locale.ROOT));
         b.kings = List.of("yes", "on", "true").contains(opt.getOrDefault("king", "no").toLowerCase(Locale.ROOT));
         if (b.kings) for (Side x : sd) if (x.soldiers.isEmpty()) { now = null; LifeCommand.err(s, "'" + x.name + "' has no soldier who could be king."); return; }
         now = b; was = null;
@@ -227,9 +229,12 @@ final class BattleManager {
 
     /** How much harder that hit is than usual. Only between soldiers: a real player is always hit, and hits, like normal. */
     double force(Entity by, Entity to) {
-        if (now == null || now.stage != Stage.FIGHT || now.force <= 1 || by == null || to == null || !Combat.isNpc(by) || !Combat.isNpc(to)) return 1;
+        if (now == null || now.stage != Stage.FIGHT || (now.force <= 1 && !now.close) || by == null || to == null || !Combat.isNpc(by) || !Combat.isNpc(to)) return 1;
         Side a = of(by.getUniqueId());
-        return a == null || of(to.getUniqueId()) == null ? 1 : now.force;
+        if (a == null || of(to.getUniqueId()) == null) return 1;
+        int me = a == now.side[0] ? 0 : 1;
+        double behind = now.alive[me] <= 0 ? 1 : (double) now.alive[1 - me] / now.alive[me];
+        return now.force * (now.close && behind > 1 ? Math.min(3, Math.pow(behind, 0.8)) : 1);   // close=yes: whoever is behind hits harder
     }
 
     void died(Entity e, LifeTrait t) {
@@ -347,9 +352,11 @@ final class BattleManager {
             if (k0 || k1) { end(b, k0 == k1 ? null : b.side[k0 ? 1 : 0], k0 == k1 ? Math.max(l0.size(), l1.size()) : (k0 ? l1 : l0).size()); return; }
         }
         if (l0.isEmpty() || l1.isEmpty() || (b.limit > 0 && t - b.began > b.limit)) { end(b, l0.size() == l1.size() ? null : b.side[l0.size() > l1.size() ? 0 : 1], Math.max(l0.size(), l1.size())); return; }
+        b.alive[0] = l0.size(); b.alive[1] = l1.size();
         if (b.length > 0) {                                                              // it drags on: the soldiers' hits slowly get harder, until somebody falls
             double want = Math.pow((t - b.began) / (b.length * 20), 1.5), is = Math.max(1 - l0.size() / (double) Math.max(1, b.side[0].began), 1 - l1.size() / (double) Math.max(1, b.side[1].began));
-            b.force = Math.max(1, Math.min(8, b.force * (is < want - 0.04 ? 1.012 : is > want + 0.04 ? 0.985 : 1)));
+            boolean few = is > 0.85;                                                     // the last ones don't run about for ever
+            b.force = Math.max(1, Math.min(8, b.force * (few ? 1.02 : is < want - 0.04 ? 1.012 : is > want + 0.04 ? 0.985 : 1)));
         }
         if (!b.last && Math.min(l0.size(), l1.size()) == 1 && b.side[l0.size() == 1 ? 0 : 1].began > 3) {   // the last one of a whole army
             b.last = true;

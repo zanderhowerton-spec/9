@@ -25,17 +25,7 @@ final class CombatCommand {
 
     CombatCommand(NPCLifePlugin pl, LifeCommand lc) { this.pl = pl; this.lc = lc; }
 
-    private void help(CommandSender s) {
-        for (String l : new String[]{
-                "combat on|off|auto   <gray>- fighting on/off for the selected NPCs (auto = army NPCs fight)</gray>",
-                "combat info   <gray>- state, target, health, confidence, items of the first selected NPC</gray>",
-                "combat target <player|npcId> | stop | style <name> | movemode hybrid|velocity|navigator",
-                "combat test clutch|web|heal   <gray>- drop an NPC from 45 blocks / trap it in a web / drop its health</gray>",
-                "combat selftest   <gray>- checks which Paper/Citizens features this server build supports</gray>",
-                "combat log on|off   <gray>- record every decision of the selected NPCs to plugins/NPCLife/fightlogs/ (send the file to improve the AI)</gray>",
-                "combat why   <gray>- explains why the first selected NPC is (not) fighting: team, enemies, damage, movement</gray>"})
-            LifeCommand.say(s, "<white>/npcx " + l);
-    }
+    private void help(CommandSender s) { lc.manual.help(s, new String[]{"combat"}); }
 
     void handle(CommandSender s, String[] a) {
         if (a.length < 2) { help(s); return; }
@@ -187,20 +177,4 @@ final class CombatCommand {
         LifeCommand.say(s, (ok ? "<green>OK</green> " : "<red>MISSING</red> ") + what + (ok ? "" : " - " + ifMissing));
     }
 
-    List<String> tab(String[] a) {
-        List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("on", "off", "auto", "info", "target", "stop", "style", "movemode", "test", "selftest", "why", "log"));
-        else if (a.length == 3) {
-            switch (a[1].toLowerCase(Locale.ROOT)) {
-                case "style" -> out.addAll(List.of(ArmyCommand.STYLES));
-                case "movemode" -> out.addAll(List.of("hybrid", "velocity", "navigator"));
-                case "test" -> out.addAll(List.of("clutch", "web", "heal"));
-                case "target" -> { for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); }
-                default -> { }
-            }
-        }
-        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
-        out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
-        return out;
-    }
 }
