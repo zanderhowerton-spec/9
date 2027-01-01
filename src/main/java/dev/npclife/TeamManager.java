@@ -28,13 +28,14 @@ final class TeamManager {
     private final Map<String, Set<UUID>> players = new TreeMap<>();
     private final Set<String> hostile = new HashSet<>();
     private final Map<String, UUID> leaders = new TreeMap<>();   // team or army name -> the ONE leader (player or NPC)
+    private final Map<String, Paint> colors = new TreeMap<>();   // team or army name -> its colour
 
     TeamManager(NPCLifePlugin plugin) { this.plugin = plugin; }
 
     private File file() { return new File(plugin.getDataFolder(), "teams.yml"); }
 
     void load() {
-        players.clear(); hostile.clear(); leaders.clear();
+        players.clear(); hostile.clear(); leaders.clear(); colors.clear();
         if (!file().exists()) return;
         YamlConfiguration y = YamlConfiguration.loadConfiguration(file());
         ConfigurationSection t = y.getConfigurationSection("teams");
@@ -44,6 +45,8 @@ final class TeamManager {
             players.put(name.toLowerCase(Locale.ROOT), set);
         }
         hostile.addAll(y.getStringList("hostile"));
+        ConfigurationSection cs = y.getConfigurationSection("colors");
+        if (cs != null) for (String k : cs.getKeys(false)) { Paint p = Paint.of(cs.getString(k)); if (p != null) colors.put(k.toLowerCase(Locale.ROOT), p); }
         ConfigurationSection l = y.getConfigurationSection("leaders");
         if (l != null) for (String k : l.getKeys(false)) { try { leaders.put(k.toLowerCase(Locale.ROOT), UUID.fromString(l.getString(k))); } catch (Exception ex) { /* skip */ } }
     }
@@ -57,9 +60,25 @@ final class TeamManager {
         }
         y.set("hostile", new ArrayList<>(hostile));
         for (Map.Entry<String, UUID> en : leaders.entrySet()) y.set("leaders." + en.getKey(), en.getValue().toString());
+        for (Map.Entry<String, Paint> en : colors.entrySet()) y.set("colors." + en.getKey(), en.getValue().name().toLowerCase(Locale.ROOT));
         try { plugin.getDataFolder().mkdirs(); y.save(file()); }
         catch (IOException ex) { plugin.getLogger().warning("Could not save teams: " + ex); }
     }
+
+    /** The colour of a team or an army: the one it was given, the one in its name ("red"), or one nobody else has. It keeps it. */
+    Paint paint(String group) {
+        if (group == null) return Paint.WHITE;
+        String k = group.toLowerCase(Locale.ROOT);
+        Paint p = colors.get(k);
+        if (p != null) return p;
+        p = Paint.in(k);
+        if (p == null) for (Paint x : Paint.values()) { if (!colors.containsValue(x) && !exists(x.name())) { p = x; break; } }
+        if (p == null) p = Paint.values()[Math.floorMod(k.hashCode(), 9)];
+        colors.put(k, p);
+        save();
+        return p;
+    }
+    void setPaint(String group, Paint p) { colors.put(group.toLowerCase(Locale.ROOT), p); save(); }
 
     /** Sets THE leader of a team/army (replaces any previous one). Returns the previous leader, or null. */
     UUID setLeader(String group, UUID id) { UUID old = leaders.put(group.toLowerCase(Locale.ROOT), id); save(); return old; }

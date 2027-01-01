@@ -32,6 +32,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private RetreatManager retreat;
     private LineupManager lineup;
     private VultureManager vultures;
+    private PatrolManager patrol;
+    private SquadManager squads;
+    private DogfightManager dogfights;
     private MountManager mounts;
     private DataSafety safety;
     private int leftCount;
@@ -51,6 +54,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     RetreatManager retreat() { return retreat; }
     LineupManager lineup() { return lineup; }
     VultureManager vultures() { return vultures; }
+    PatrolManager patrol() { return patrol; }
+    SquadManager squads() { return squads; }
+    DogfightManager dogfights() { return dogfights; }
     MountManager mounts() { return mounts; }
 
     /** One job per soldier: takes them out of whatever march, ring, retreat, line-up or flock they're in (except the one that asks). */
@@ -60,6 +66,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         if (but != retreat) retreat.release(ts);
         if (but != lineup) lineup.release(ts);
         if (but != vultures) vultures.release(ts);
+        if (but != patrol) patrol.release(ts);
+        if (but != squads) squads.release(ts);
+        if (but != dogfights) dogfights.release(ts);
     }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
@@ -98,6 +107,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         retreat = new RetreatManager(this);
         lineup = new LineupManager(this);
         vultures = new VultureManager(this);
+        patrol = new PatrolManager(this);
+        squads = new SquadManager(this);
+        dogfights = new DogfightManager(this);
         mounts = new MountManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
@@ -117,6 +129,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         pc.setExecutor(cmd);
         pc.setTabCompleter(cmd);
         brains.start();
+        patrol.start();
         // Existing NPCs: attach the trait once Citizens has loaded them (and again later as a safety net).
         getServer().getScheduler().runTaskLater(this, this::attachAll, 40L);
         getServer().getScheduler().runTaskLater(this, this::attachAll, 400L);
@@ -132,6 +145,9 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         end(() -> { if (retreat != null) retreat.stopAll(); });
         end(() -> { if (lineup != null) lineup.stopAll(); });
         end(() -> { if (vultures != null) vultures.stopAll(); });
+        end(() -> { if (patrol != null) patrol.stop(); });
+        end(() -> { if (squads != null) squads.stopAll(); });
+        end(() -> { if (dogfights != null) dogfights.stopAll(); });
         end(() -> { if (mounts != null) mounts.stop(); });
         end(() -> { if (names != null) names.stop(); });
         end(() -> { if (march != null) march.stopAll(); });

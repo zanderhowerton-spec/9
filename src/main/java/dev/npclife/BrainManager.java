@@ -173,6 +173,7 @@ final class BrainManager {
         return out;
     }
 
+    List<LifeTrait> all() { return new ArrayList<>(traits); }
     void register(LifeTrait t) { traits.add(t); }
     void unregister(LifeTrait t) { traits.remove(t); }
 

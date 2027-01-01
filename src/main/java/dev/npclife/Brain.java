@@ -222,6 +222,7 @@ final class Brain {
         if (e == null) return;
         if (e instanceof Player mp) mount.tick(mp, now);                          // on horseback: the horse is ridden from here (also when nobody is close)
         if (flight.active() && e instanceof Player fp && flight.tick(fp, now)) return;   // in the air: nothing else steers it (also when nobody is close)
+        if (duckUntil > 0 && now >= duckUntil) { duckUntil = 0; syncPose(); }
         flight.retry(now);
         if (e instanceof Player fp && flight.fell(fp, now)) return;
         boolean ride = mount.riding();
@@ -744,7 +745,7 @@ final class Brain {
     private void syncPose() {
         Entity e = ent();
         if (e == null) return;
-        boolean ride = mount.riding(), sneak = !ride && (manualSneak || autoSneak);       // (sneaking would get it off its horse)
+        boolean ride = mount.riding(), sneak = !ride && (manualSneak || autoSneak || now < duckUntil);       // (sneaking would get it off its horse)
         boolean sprint = !ride && !sneak && !eating && (manualSprint || slots.get(Channel.SPRINT) != null);
         if (e instanceof Player pl) {
             if (sneak != appliedSneak) { t.getNPC().getOrAddTrait(SneakTrait.class).setSneaking(sneak); appliedSneak = sneak; }
@@ -1554,6 +1555,10 @@ final class Brain {
     boolean manualHop() { return manualHop; }
 
     void jumpNow() { Entity e = ent(); if (e != null && onGround(e)) jump(e); }
+
+    private long duckUntil;
+    /** Down on its knees for a moment: a hard landing, a salute ... */
+    void duck(int ticks) { duckUntil = NPCLifePlugin.get().brains().now() + ticks; now = Math.max(now, duckUntil - ticks); syncPose(); }
 
     void swing(boolean offhand) {
         Entity e = ent();

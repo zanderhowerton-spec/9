@@ -68,6 +68,14 @@ final class ArmyCommand {
                 case "attack" -> attack(s, a);
                 case "lineup", "line", "ranks" -> pl.lineup().command(s, a, this);
                 case "vultures", "vulture", "hover" -> pl.vultures().command(s, a, this);
+                case "patrol", "guard", "guards", "duty" -> pl.patrol().command(s, a, this);
+                case "flyby", "flyover" -> pl.squads().flyby(s, a, this);
+                case "escort", "bodyguard", "bodyguards", "wingmen" -> pl.squads().escort(s, a, this);
+                case "airshow", "show" -> pl.squads().airshow(s, a, this);
+                case "airraid", "raid", "bomb" -> pl.squads().airraid(s, a, this);
+                case "dogfight", "airfight" -> pl.dogfights().command(s, a, this);
+                case "trail", "smoke" -> option(s, a, "trail");
+                case "airstyle", "airattack" -> option(s, a, "air");
                 case "horse", "horses", "mount" -> horse(s, a);
                 case "spread" -> spread(s, a);
                 case "leader" -> leader(s, a);
@@ -1229,9 +1237,12 @@ final class ArmyCommand {
         ts.removeIf(t -> !t.flyer() || !t.getNPC().isSpawned());
         if (ts.isEmpty()) { LifeCommand.err(s, "No elytra soldiers there. Make some: /npcx army type elytra team=<name>   or   /npcx army spawn 100 <team> type=elytra"); return; }
         String what = a[2].toLowerCase(Locale.ROOT);
+        if (Shapes.parse(what) != null && !what.equals("circle")) { pl.squads().round(s, a, Shapes.parse(what), this); return; }
         if (what.equals("land") || what.equals("stop")) {
             pl.march().release(ts);
+            pl.squads().release(ts);
             pl.vultures().release(ts);
+            pl.patrol().release(ts);
             int n = 0;
             for (LifeTrait t : ts) { ElytraFlight f = t.brain().flight; if (f.active()) { f.land(); f.settleWhenDown(); n++; } else f.newOrder(); }
             LifeCommand.say(s, n > 0 ? "<white>" + n + "</white> soldier(s) come down." : "Nobody is flying.");
@@ -1275,6 +1286,40 @@ final class ArmyCommand {
         if (under > 0) msg.add("<yellow>" + under + " can't take off where they stand (under a roof) and go on foot until they're outside.</yellow>");
         if (n + under < ts.size()) msg.add("<yellow>" + (ts.size() - n - under) + " can't take off this moment (" + (circle ? "under a roof, " : "") + "in water, eating or mid-jump) - they'll keep trying for 15 seconds.</yellow>");
         LifeCommand.say(s, String.join(" ", msg));
+    }
+
+    /** army trail / airstyle <value|default> [team=|army=|all]: the same rules as for head webs - without a group it's for everybody, and saved. */
+    private void option(CommandSender s, String[] a, String key) {
+        boolean trail = key.equals("trail");
+        List<String> ok = trail ? new ArrayList<>(Paint.names()) : AirStrike.STYLES;
+        if (trail) ok.addAll(0, List.of("off", "team", "rainbow"));
+        String path = trail ? "elytra.trail" : "elytra.attack-style", usual = trail ? "off" : "mix", name = trail ? "Smoke behind elytra soldiers" : "How elytra soldiers attack",
+                cmd = "/npcx army " + a[1].toLowerCase(Locale.ROOT) + " <" + (trail ? "team|rainbow|red|blue|..|off" : String.join("|", ok)) + "|default> [team=..|army=..|all]";
+        List<LifeTrait> who = picked(s, a, options(a, 2));
+        String v = null;
+        for (int i = 2; i < a.length && v == null; i++) if (!a[i].contains("=") && !a[i].equalsIgnoreCase("all") && !a[i].equalsIgnoreCase("selected")) v = a[i].toLowerCase(Locale.ROOT);
+        if (v == null) {
+            Map<String, Integer> n = new TreeMap<>();
+            for (LifeTrait t : who != null ? who : armyMembers(null)) n.merge(t.opt(key) == null ? pl.getConfig().getString(path, usual) : t.opt(key), 1, Integer::sum);
+            List<String> parts = new ArrayList<>();
+            n.forEach((k, c) -> parts.add("<white>" + k + "</white> (" + c + ")"));
+            LifeCommand.say(s, name + ": " + (parts.isEmpty() ? pl.getConfig().getString(path, usual) : String.join(", ", parts)) + ". <gray>" + cmd + "</gray>");
+            return;
+        }
+        boolean back = List.of("default", "reset").contains(v);
+        if (trail && List.of("none", "no", "stop").contains(v)) v = "off";
+        if (trail && Paint.of(v) != null) v = Paint.of(v).name().toLowerCase(Locale.ROOT);
+        if (!back && !ok.contains(v)) { LifeCommand.err(s, "'" + v + "'? Use " + String.join(", ", ok) + " or default. " + cmd); return; }
+        if (who != null && Arrays.stream(a).noneMatch("all"::equalsIgnoreCase)) {
+            if (who.isEmpty()) { LifeCommand.err(s, "No soldiers there."); return; }
+            for (LifeTrait t : who) t.setOpt(key, back ? null : v);
+            LifeCommand.say(s, name + ": <white>" + (back ? "as usual (" + pl.getConfig().getString(path, usual) + ")" : v) + "</white> for <white>" + who.size() + "</white> soldier(s).");
+            return;
+        }
+        pl.getConfig().set(path, back ? usual : v);
+        pl.saveConfig();
+        for (LifeTrait t : armyMembers(null)) t.setOpt(key, null);
+        LifeCommand.say(s, name + ": <white>" + (back ? usual : v) + "</white> for everybody, new soldiers too (saved).");
     }
 
     private static boolean isNum(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }

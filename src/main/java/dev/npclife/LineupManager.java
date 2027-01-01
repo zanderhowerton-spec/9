@@ -50,6 +50,8 @@ final class LineupManager {
         double spacing, gap;
         String foe;                                                                // whom they face, and attack if nobody else is named
         boolean told;
+        Runnable ready;                                                            // once, when they all stand (or nearly all, and the rest can't get there)
+        long readyAt = -1;
         Line(List<LifeTrait> pool, UUID starter) { this.pool = pool; this.starter = starter; }
         int standing() { return places.size(); }
     }
@@ -143,6 +145,24 @@ final class LineupManager {
         LifeCommand.say(s, "<white>" + l.standing() + "</white> soldier(s) line up, <white>" + wide(l) + "</white> side by side in <white>" + rows(l) + "</white> row(s). They hold there until <white>/npcx army attack"
                 + (l.foe != null ? "" : " <enemy>") + "</white>. <gray>Change it: /npcx army lineup width 20, size 60, spacing 3 ...</gray>");
     }
+
+    /** Lines them up there without a command: the end of an air show, two armies before a battle ... They stand until they're told something else. */
+    Line form(UUID starter, List<LifeTrait> who, Location front, float face, int width, double spacing, String foe, Runnable ready) {
+        List<LifeTrait> ts = new ArrayList<>(who);
+        ts.removeIf(t -> !t.getNPC().isSpawned() || t.getNPC().getEntity().getWorld() != front.getWorld());
+        if (ts.isEmpty()) return null;
+        plugin.release(ts, null);
+        Line l = new Line(ts, starter);
+        l.spacing = spacing > 0 ? spacing : cfg("spacing", 2); l.gap = cfg("gap", 2.5); l.width = width;
+        l.world = front.getWorld(); l.front = front.clone(); l.face = HeadUtil.wrap(face); l.foe = foe; l.ready = ready;
+        lines.add(l);
+        layout(l);
+        if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 1L, 2L);
+        return l;
+    }
+    /** Is that line-up still standing (or on its way there)? */
+    boolean stands(Line l) { return lines.contains(l); }
+    boolean complete(Line l) { return lines.contains(l) && l.told; }
 
     private static boolean num(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }
     private static float toward(Location a, Location b) { return (float) Mount.yawOf(b.getX() - a.getX(), b.getZ() - a.getZ()); }
@@ -386,9 +406,9 @@ final class LineupManager {
     // ------------------------------------------------------------------ standing in line
     private void step() {
         long now = now();
-        for (Iterator<Line> it = lines.iterator(); it.hasNext();) {
-            Line l = it.next();
+        for (Line l : new ArrayList<>(lines)) {
             boolean fell = false, all = !l.places.isEmpty();
+            int late = 0;
             for (Iterator<LifeTrait> mi = l.pool.iterator(); mi.hasNext();) {
                 LifeTrait t = mi.next();
                 Place p = l.places.get(t.getNPC().getId());
@@ -410,12 +430,14 @@ final class LineupManager {
                     else { Entity v = l.foe == null ? null : nearest(t, plugin.brains().group(l.foe)); if (v != null) t.brain().combat().chargeAt(v); }
                     continue;
                 }
-                if (!stand(l, t, p, now)) all = false;
+                if (!stand(l, t, p, now)) { all = false; late++; }
             }
-            if (l.pool.isEmpty()) { it.remove(); continue; }
+            if (l.pool.isEmpty()) { lines.remove(l); continue; }
             if (fell && l.pool.size() > l.places.size() && l.size > 0) layout(l);     // someone from behind fills the place
+            if (l.ready != null && !all && !l.places.isEmpty() && late * 4 <= l.places.size()) { if (l.readyAt < 0) l.readyAt = now + 70; all = now >= l.readyAt; }
             if (all && !l.told) {
                 l.told = true;
+                if (l.ready != null) { Runnable r = l.ready; l.ready = null; r.run(); return; }   // (that may have changed the line-ups)
                 Player p = l.starter == null ? null : Bukkit.getPlayer(l.starter);
                 if (p != null) LifeCommand.say(p, "The army stands ready: <white>" + l.standing() + "</white> soldier(s), " + wide(l) + " side by side.");
             }

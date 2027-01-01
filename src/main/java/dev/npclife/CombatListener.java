@@ -80,13 +80,15 @@ final class CombatListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent e) {
         Entity damager = e.getDamager();
+        if (Fireworks.harmless(damager)) { e.setCancelled(true); return; }         // only for show
         if (damager instanceof Projectile pr && pr.getShooter() instanceof Entity shooter) damager = shooter;
+        if (damager instanceof org.bukkit.entity.TNTPrimed tnt && tnt.getSource() != null) damager = tnt.getSource();
 
         TeamManager tm = NPCLifePlugin.get().teams();
         Combat attacker = Combat.of(damager);
         if (attacker != null && e.getDamager() == damager && !Los.clearForAttack(damager, e.getEntity())) { e.setCancelled(true); return; }   // not through webs / blocks
         if (attacker != null && e.getDamager() == damager && e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                && !attacker.brain.mount.lancing() && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you (a lance is aimed by the game itself)
+                && !attacker.brain.mount.lancing() && !attacker.brain.flight.strike.lancing() && !attacker.lookingAt(e.getEntity(), 6)) { e.setCancelled(true); return; }   // a melee hit only lands if it was looking at you (a lance is aimed by the game itself)
         if (attacker != null && !Combat.cfgB("friendly-fire", false)) {          // army never hurts its own team
             String dt = tm.teamOf(damager), vt = tm.teamOf(e.getEntity());
             if (dt != null && dt.equalsIgnoreCase(vt)) { e.setCancelled(true); return; }
@@ -97,6 +99,32 @@ final class CombatListener implements Listener {
             victim.onHurt(damager, e.getFinalDamage(), e.getDamager() == damager && critical(e, damager));
         }
         if (attacker != null && e.getEntity() == attacker.target) attacker.onDealt(e.getFinalDamage());
+    }
+
+    /** TNT dropped from the air: no holes in the ground, unless that was asked for. */
+    @EventHandler(ignoreCancelled = true)
+    public void onBomb(org.bukkit.event.entity.EntityExplodeEvent e) { if (SquadManager.bomb(e.getEntity())) e.blockList().clear(); }
+
+    /** ... and it doesn't blow up their own side. */
+    @EventHandler(ignoreCancelled = true)
+    public void onBlast(org.bukkit.event.entity.EntityDamageEvent e) {
+        org.bukkit.event.entity.EntityDamageEvent.DamageCause c = e.getCause();
+        if (c != org.bukkit.event.entity.EntityDamageEvent.DamageCause.BLOCK_EXPLOSION && c != org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_EXPLOSION) return;
+        Entity by = e.getDamageSource().getCausingEntity();
+        if (by == null || !isLifeNpc(by)) return;
+        if (by == e.getEntity()) { e.setCancelled(true); return; }
+        String t = NPCLifePlugin.get().teams().teamOf(by);
+        if (t != null && !Combat.cfgB("friendly-fire", false) && t.equalsIgnoreCase(NPCLifePlugin.get().teams().teamOf(e.getEntity()))) { e.setCancelled(true); return; }
+        Combat victim = Combat.of(e.getEntity());
+        if (victim != null && !(e instanceof EntityDamageByEntityEvent)) victim.onHurt(by, e.getFinalDamage(), false);
+    }
+
+    /** Splash potions thrown in an air raid don't hit their own side. */
+    @EventHandler(ignoreCancelled = true)
+    public void onSplash(org.bukkit.event.entity.PotionSplashEvent e) {
+        if (!SquadManager.bomb(e.getEntity()) || !(e.getEntity().getShooter() instanceof Entity sh)) return;
+        String t = NPCLifePlugin.get().teams().teamOf(sh);
+        if (t != null) for (org.bukkit.entity.LivingEntity v : e.getAffectedEntities()) if (t.equalsIgnoreCase(NPCLifePlugin.get().teams().teamOf(v))) e.setIntensity(v, 0);
     }
 
     @EventHandler

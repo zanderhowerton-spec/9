@@ -565,6 +565,7 @@ final class Combat {
         else if (sword >= 0) want = Weapons.Kind.SWORD;
         else if (axe >= 0) want = Weapons.Kind.AXE;
         else if (spear >= 0) want = Weapons.Kind.SPEAR;
+        else if (Gear.findSlot(inv, Material.MACE) >= 0) want = Weapons.Kind.MACE;   // nothing else to fight with
         else return;
         if (want == cur) return;
         if (now < lastSwitch + 25 && want != Weapons.Kind.AXE) return;       // no constant swapping
@@ -664,6 +665,7 @@ final class Combat {
 
     boolean logOn;
     boolean suppressed;
+    boolean onWatch;                            // on guard duty: its duty decides who goes for an enemy further off
     long calmUntil;
 
     void log(String line) { if (logOn && me != null) CombatLog.write(brain.npc(), now, line); }
@@ -904,7 +906,7 @@ final class Combat {
 
     /** A teammate met the enemy: drop what we're doing and go there. */
     void alertTarget(Entity v) {
-        if (prof == null || me == null || v == null || !v.isValid() || suppressed) return;
+        if (prof == null || me == null || v == null || !v.isValid() || suppressed || (onWatch && target == null)) return;
         long n = NPCLifePlugin.get().brains().now();
         if (n < calmUntil && (v.getWorld() != me.getWorld() || dist(me, v) > cfg("retreat-calm-view", 8))) return;   // retreating / just retreated
         if (brain.flight.circling()) brain.flight.callDown(v, false);            // on patrol up there: comes down to help
@@ -942,6 +944,7 @@ final class Combat {
         hitsTaken = n - lastHitTaken < 25 ? hitsTaken + 1 : 1;
         lastHitTaken = n;
         lastHurtTick = n;
+        brain.flight.hitInAir();
         combo = 0;
         confidence = clamp01(confidence - Math.min(0.12, dmg * 0.015) * (prof != null && prof.has(0.75) ? 0.5 : 1.0));
         if (damager == null || me == null) return;
@@ -1167,6 +1170,7 @@ final class Combat {
         Vector toT = new Vector(tl.getX() - here.getX(), 0, tl.getZ() - here.getZ());
         double dist = toT.length();
         if (dist < 0.05) return;
+        if (state == State.ENGAGE && t.flyer() && grounded() && !util.healing() && !util.trap.busy() && !CombatUtil.inWeb(me) && brain.flight.again(target)) return;   // elytra soldier: up, and down on them again
         if (state == State.ENGAGE || state == State.PURSUE) {                     // a pillar, a web, the edge of their hole in between? goes round them to where it can get at them
             boolean blocked = dist < 4.5 && Math.abs(tl.getY() - here.getY()) < 3 && Los.attackPoint(me, target) == null;
             if (!blocked) { blockedSince = -1; flankUntil = Math.min(flankUntil, now + 4); }

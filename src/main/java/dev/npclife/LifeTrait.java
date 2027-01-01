@@ -37,6 +37,7 @@ public class LifeTrait extends Trait {
     private String soWorld;
     private double sox, soy, soz;
     private final List<Material> hotbar = new ArrayList<>();
+    private final Map<String, String> opts = new java.util.TreeMap<>();   // other things set for just this one (smoke trail, how it attacks from the air, its guard duty ...)
     private final Brain brain = new Brain(this);
 
     public LifeTrait() { super("npclife"); }
@@ -84,6 +85,11 @@ public class LifeTrait extends Trait {
     void setTrap(String trap, Double chance) { if (chance == null) traps.remove(trap); else traps.put(trap, Math.max(0, Math.min(1, chance))); }
     static final List<String> TRAPS = List.of("headweb", "chamber", "torture-chamber");
     String combatMode() { return combatMode; }
+    String opt(String k) { return opts.get(k); }
+    void setOpt(String k, String v) { if (v == null) opts.remove(k); else opts.put(k, v); }
+    Map<String, String> opts() { return opts; }
+    /** How it attacks from the air: mix, land, pass, mace or bow. */
+    String airStyle() { String s = opts.get("air"); return s != null ? s : NPCLifePlugin.get().getConfig().getString("elytra.attack-style", "mix"); }
     private String type = SoldierType.NORMAL;
     /** What kind of soldier it is: "normal" or "elytra". */
     String type() { return type; }
@@ -219,6 +225,7 @@ public class LifeTrait extends Trait {
         y.set("army", army); y.set("team", team); y.set("skill", skill); y.set("style", style); y.set("kit", kit); y.set("combat", combatMode); y.set("armyName", armyName); y.set("noDeaggro", noDeaggro); y.set("type", type);
         y.set("horse", mount == null ? null : mount.save());
         for (Map.Entry<String, Double> e : traps.entrySet()) y.set("traps." + e.getKey(), e.getValue());
+        for (Map.Entry<String, String> e : opts.entrySet()) y.set("opt." + e.getKey(), e.getValue());
         y.set("personality", personalityName);
         if (hasCenter) { y.set("center.world", cWorld); y.set("center.x", cx); y.set("center.y", cy); y.set("center.z", cz); }
         y.set("seq.name", seqName); y.set("seq.loop", seqLoop); y.set("seq.combine", seqCombine);
@@ -251,6 +258,8 @@ public class LifeTrait extends Trait {
         mount = MountSpec.load(y.getString("horse", null));
         traps.clear();
         for (String k : TRAPS) if (y.isSet("traps." + k)) traps.put(k, y.getDouble("traps." + k));
+        opts.clear();
+        if (y.isConfigurationSection("opt")) for (String k : y.getConfigurationSection("opt").getKeys(false)) opts.put(k, y.getString("opt." + k));
         personalityName = y.getString("personality", "default");
         if (y.isConfigurationSection("center")) {
             hasCenter = true; cWorld = y.getString("center.world");

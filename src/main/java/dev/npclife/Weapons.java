@@ -5,7 +5,7 @@ import org.bukkit.inventory.PlayerInventory;
 
 /** Weapon classification and rough stats for 1.21.11 (swords, axes, spears, bows). */
 final class Weapons {
-    enum Kind { NONE, SWORD, AXE, SPEAR, BOW, OTHER }
+    enum Kind { NONE, SWORD, AXE, SPEAR, MACE, BOW, OTHER }
 
     static Kind kind(ItemStack it) {
         if (it == null || it.getType().isAir()) return Kind.NONE;
@@ -14,6 +14,7 @@ final class Weapons {
         if (n.endsWith("_AXE")) return Kind.AXE;
         if (n.endsWith("_SPEAR")) return Kind.SPEAR;
         if (n.equals("BOW")) return Kind.BOW;
+        if (n.equals("MACE")) return Kind.MACE;
         return Kind.OTHER;
     }
 
@@ -34,6 +35,7 @@ final class Weapons {
             case SWORD: return 13;
             case AXE: return n.startsWith("WOODEN") || n.startsWith("STONE") ? 25 : n.startsWith("IRON") ? 22 : 20;
             case SPEAR: return 14 + tier(n);
+            case MACE: return 33;
             default: return 10;
         }
     }
@@ -58,6 +60,7 @@ final class Weapons {
             case SWORD: return 3 + t;
             case AXE: return t >= 6 ? 10 : t >= 3 ? 9 : 7;
             case SPEAR: return 2 + t * 0.7;
+            case MACE: return 6;
             default: return 1;
         }
     }
