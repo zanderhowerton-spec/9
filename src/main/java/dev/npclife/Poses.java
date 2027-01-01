@@ -80,7 +80,7 @@ final class Poses {
                 default -> arm(ItemUseAnimation.TOOT_HORN, new ItemStack(Material.GOAT_HORN));
             };
             if (!Props.give(t, it)) return false;
-            p.startUsingItem(EquipmentSlot.HAND);
+            NPCLifePlugin.later(3, () -> { if (pose.equals(now.get(t.getNPC().getId())) && Props.has(t) && t.getNPC().getEntity() instanceof Player q) q.startUsingItem(EquipmentSlot.HAND); });   // only when everybody has seen what's in his hand: otherwise the arm stays down
         } else {
             if (b.mount.riding()) return false;
             if (!b.scripted) { b.scriptBegin(); held.put(t.getNPC().getId(), true); }   // stays where it is

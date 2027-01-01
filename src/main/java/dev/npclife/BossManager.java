@@ -56,8 +56,12 @@ final class BossManager {
     /** How much harder he hits. */
     static double might(LifeTrait t) { return is(t) ? num(t, "might", 1) : 1; }
 
+    private static final Set<Integer> changed = new HashSet<>();
     /** Health and weight, for the body he has right now. */
     static void dress(LifeTrait t, Player p) {
+        boolean own = is(t) || t.opt("health") != null;
+        if (!own && !changed.remove(t.getNPC().getId())) return;
+        if (own) changed.add(t.getNPC().getId());
         AttributeInstance h = p.getAttribute(Attribute.MAX_HEALTH), k = p.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         double want = num(t, "health", 20);
         if (h != null && Math.abs(h.getBaseValue() - want) > 1e-6) { double part = p.getHealth() / h.getValue(); h.setBaseValue(want); if (p.getHealth() > 0) p.setHealth(Math.max(0.5, Math.min(h.getValue(), h.getValue() * part))); }

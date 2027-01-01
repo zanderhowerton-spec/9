@@ -66,8 +66,8 @@ final class SceneManager {
             at.setPitch(Math.max(-30, Math.min(30, at.getPitch())));
             PlayerInventory inv = p.getInventory();
             Kit k = new Kit();
-            System.arraycopy(KitManager.copy(inv.getStorageContents()), 0, k.storage, 0, 36);
-            System.arraycopy(KitManager.copy(inv.getArmorContents()), 0, k.armor, 0, 4);
+            System.arraycopy(Looks.clean(KitManager.copy(inv.getStorageContents())), 0, k.storage, 0, 36);
+            System.arraycopy(Looks.clean(KitManager.copy(inv.getArmorContents())), 0, k.armor, 0, 4);
             ItemStack left = plugin.torches().real(t, inv.getItemInOffHand());
             k.offhand = Gear.isAir(left) ? null : left.clone();
             for (int i = 0; i < k.storage.length; i++) if (Props.is(k.storage[i])) k.storage[i] = Props.real(t) == null ? null : Props.real(t).clone();

@@ -274,7 +274,10 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
             }
         }
 
-        for (ItemStack it : e.getDrops()) Looks.clean(it);                       // uniforms and banners are only for show
+        java.util.List<ItemStack> real = new java.util.ArrayList<>();                              // uniforms and banners are only for show: he drops what's under them
+        for (ItemStack it : e.getDrops()) { ItemStack r = Looks.clean(it); if (!Gear.isAir(r)) real.add(r); }
+        e.getDrops().clear();
+        e.getDrops().addAll(real);
         Props.died(t, e.getDrops());
         torches.died(t, e.getDrops());
         boss.died(t, e.getEntity().getKiller());

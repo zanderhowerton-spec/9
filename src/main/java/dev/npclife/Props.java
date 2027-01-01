@@ -56,5 +56,13 @@ final class Props {
         if (r != null && prop && r.item != null) drops.add(r.item);
     }
 
+    /** After a crash he may still have something in his hands that was only for a scene: what his kit has there comes back. */
+    static void leftovers(LifeTrait t, Player p) {
+        Kit k = t.kit() == null ? null : NPCLifePlugin.get().kits().get(t.kit());
+        PlayerInventory inv = p.getInventory();
+        if (!has(t)) for (int i = 0; i < 36; i++) if (is(inv.getItem(i))) inv.setItem(i, k == null || k.storage[i] == null ? null : k.storage[i].clone());
+        if (is(inv.getItemInOffHand()) && !NPCLifePlugin.get().torches().up(t)) inv.setItemInOffHand(k == null || k.offhand == null ? new ItemStack(org.bukkit.Material.AIR) : k.offhand.clone());
+    }
+
     static void takeAll() { for (Real r : new ArrayList<>(hands.values())) take(r.who); hands.clear(); }
 }

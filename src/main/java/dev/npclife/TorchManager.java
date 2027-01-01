@@ -48,6 +48,8 @@ final class TorchManager {
     }
     private static int bright(String kind) { return switch (kind) { case "soul", "soul_lantern" -> 11; case "redstone" -> 8; case "candle" -> 6; default -> 14; }; }
 
+    boolean up(LifeTrait t) { Bearer b = bearers.get(t.getNPC().getId()); return b != null && b.up; }
+
     /** What he really has in his left hand. */
     ItemStack real(LifeTrait t, ItemStack now) { Bearer b = bearers.get(t.getNPC().getId()); return b != null && b.up && Props.is(now) ? b.had : now; }
 

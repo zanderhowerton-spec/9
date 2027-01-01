@@ -1386,7 +1386,7 @@ final class ArmyCommand {
             if (n < 0) { LifeCommand.err(s, usage); return; }
             java.util.Collections.shuffle(ts, rng);
             ts.sort(Comparator.comparing(t -> t.opt("banner") == null));
-            for (LifeTrait t : ts.subList(n, ts.size())) Looks.unbanner(t);
+            for (LifeTrait t : ts.subList(n, ts.size())) { t.setOpt("banner", null); Looks.dress(t); }
             ts = new ArrayList<>(ts.subList(0, n));
         }
         for (LifeTrait t : ts) switch (what) {
@@ -1394,7 +1394,7 @@ final class ArmyCommand {
             case "nametags" -> Looks.tag(t, v);
             case "size" -> { t.setOpt("size", off || Double.parseDouble(v) == 1 ? null : v); Looks.dress(t); }
             case "uniform" -> { t.setOpt("uniform", off ? null : pieces == null ? v : v + "," + pieces); Looks.dress(t); }
-            default -> { if (off) Looks.unbanner(t); else { t.setOpt("banner", v); Looks.dress(t); } }
+            default -> { t.setOpt("banner", off ? null : v); Looks.dress(t); }
         }
         LifeCommand.say(s, "<white>" + ts.size() + "</white> of them: " + switch (what) {
             case "glow" -> off ? "no more glow" : "glow " + (v.equals("team") || v.equals("on") ? "in the colour of their team" : v);

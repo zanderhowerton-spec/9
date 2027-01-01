@@ -42,12 +42,14 @@ final class Bodies {
             if (r == null) return;                                                   // fell into the void
             Location on = r.getHitPosition().toLocation(w);
             on.setYaw(yaw);
+            on.add(0, 0.13, 0);                                                      // lying on the ground, not half in it
             Mannequin m = w.spawn(on, Mannequin.class, x -> {
                 x.setPersistent(false);
                 x.setProfile(ResolvableProfile.resolvableProfile(profile));
                 x.setDescription(Component.empty());
                 x.setCustomNameVisible(false);
                 x.setImmovable(true);
+                x.setGravity(false);
                 x.setInvulnerable(true);
                 x.setCollidable(false);
                 x.setSilent(true);

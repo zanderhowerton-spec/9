@@ -210,7 +210,7 @@ public class LifeTrait extends Trait {
     }
     @Override public void onSpawn() {
         awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); brain.mount.respawned(); applyKitLater();
-        if (!opts.isEmpty()) NPCLifePlugin.later(8, () -> Looks.dress(this));
+        NPCLifePlugin.later(8, () -> Looks.dress(this));
         if (NPCLifePlugin.get().getConfig().getBoolean("clean-screen", false)) Looks.tag(this, "off");
         Poses.again(this);
     }
