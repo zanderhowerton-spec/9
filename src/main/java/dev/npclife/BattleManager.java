@@ -64,6 +64,7 @@ final class BattleManager {
         Stage stage = Stage.PLACE;
         int round = 1, left;
         long since, began, ended;
+        double field;                                                                // whoever gets further away than that from the middle comes back
         double length, force = 1;                                                    // about how long it should take (seconds), and how much harder the hits are to get there
         boolean madeEnemies, last, decided, kings, close;
         final int[] alive = new int[2];                                              // how many are left on each side
@@ -87,7 +88,7 @@ final class BattleManager {
     private static String nice(String s) { return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1); }
 
     // ------------------------------------------------------------------ /npcx battle
-    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [close=yes] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
+    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [close=yes|no] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
 
     void command(CommandSender s, String[] a, ArmyCommand army) {
         String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
@@ -162,11 +163,12 @@ final class BattleManager {
         for (Side x : sd) { x.began = alive(x).size(); x.bar = BossBar.bossBar(Component.empty(), 1f, x.paint.bar, BossBar.Overlay.PROGRESS); }
         if (was != null) plugin.scenes().drop(was.scene);
         b.length = length;
-        b.close = List.of("yes", "on", "true").contains(opt.getOrDefault("close", "no").toLowerCase(Locale.ROOT));
+        b.close = opt.containsKey("close") ? List.of("yes", "on", "true").contains(opt.get("close").toLowerCase(Locale.ROOT)) : plugin.getConfig().getBoolean("battle.close", true);
         b.kings = List.of("yes", "on", "true").contains(opt.getOrDefault("king", "no").toLowerCase(Locale.ROOT));
         if (b.kings) for (Side x : sd) if (x.soldiers.isEmpty()) { now = null; LifeCommand.err(s, "'" + x.name + "' has no soldier who could be king."); return; }
         now = b; was = null;
         b.since = tick();
+        b.field = Math.max(65, Mount.flat(ma, mb) / 2 + 40);
         if (lines) {
             double d = Mount.flat(ma, mb), want = own ? distance : Math.max(36, Math.min(90, d));       // face to face, at a good distance for a charge
             double dx = d < 1 ? 1 : (mb.getX() - ma.getX()) / d, dz = d < 1 ? 0 : (mb.getZ() - ma.getZ()) / d;
@@ -233,8 +235,8 @@ final class BattleManager {
         Side a = of(by.getUniqueId());
         if (a == null || of(to.getUniqueId()) == null) return 1;
         int me = a == now.side[0] ? 0 : 1;
-        double behind = now.alive[me] <= 0 ? 1 : (double) now.alive[1 - me] / now.alive[me];
-        return now.force * (now.close && behind > 1 ? Math.min(3, Math.pow(behind, 0.8)) : 1);   // close=yes: whoever is behind hits harder
+        double mine = now.alive[me] / (double) Math.max(1, now.side[me].began), theirs = now.alive[1 - me] / (double) Math.max(1, now.side[1 - me].began);
+        return now.force * (now.close && mine > 0 && theirs > mine ? Math.min(3, Math.pow(theirs / mine, 0.8)) : 1);   // close=yes: whoever has lost the bigger part of his men hits harder (10 against 100 is still 10 against 100)
     }
 
     void died(Entity e, LifeTrait t) {
@@ -367,6 +369,7 @@ final class BattleManager {
             int id = s.getNPC().getId();
             if (!s.getNPC().isSpawned()) continue;
             Brain br = s.brain();
+            if (t >= b.idle.getOrDefault(-1 - id, 0L) && !br.scripted && Mount.flat(s.getNPC().getEntity().getLocation(), b.mid) > b.field) { b.idle.put(-1 - id, t + 120); send(b, s); continue; }   // ran off the battlefield: back into it
             if (br.combat().engaged() || br.flight.active() || br.escaping() || plugin.lineup().has(s)) { b.idle.put(id, t + 50 + rng.nextInt(30)); continue; }
             if (t >= b.idle.getOrDefault(id, 0L)) { b.idle.put(id, t + 80 + rng.nextInt(40)); if (!br.scripted) send(b, s); }
         }

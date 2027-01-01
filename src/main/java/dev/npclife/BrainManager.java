@@ -193,7 +193,7 @@ final class BrainManager {
 
     private void refreshNear() {
         double range = plugin.getConfig().getDouble("active-range", 128);
-        double r2 = range * range;
+        double r2 = range * range, far2 = (range + 64) * (range + 64);
         List<Location> locs = new ArrayList<>();
         for (Player p : Bukkit.getOnlinePlayers()) locs.add(p.getLocation());
         for (LifeTrait t : traits) {
@@ -201,8 +201,10 @@ final class BrainManager {
             boolean near = false;
             if (e != null) {
                 Location l = e.getLocation();
+                double rr = t.brain().combat().engaged() ? far2 : r2;                 // nobody falls asleep in the middle of a fight
+                boolean show = plugin.battle().fighting(t) || plugin.duels().has(t);   // ... or of a battle, wherever it takes him
                 for (Location p : locs)
-                    if (p.getWorld() == l.getWorld() && p.distanceSquared(l) <= r2) { near = true; break; }
+                    if (p.getWorld() == l.getWorld() && (show || p.distanceSquared(l) <= rr)) { near = true; break; }
             }
             t.brain().near = near;
         }

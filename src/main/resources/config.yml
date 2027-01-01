@@ -166,6 +166,7 @@ battle:
   celebrate-seconds: 9        # how long the winners celebrate
   length: 180                 # if it drags on, the soldiers' hits slowly get harder, so that it's decided after about so many seconds.
                               # 0 = it takes as long as it takes. Hits on and by real players are always normal
+  close: true                 # the side that has lost more of its men hits harder, so that it stays exciting to the end (close=no: an honest fight)
 
 duel:
   length: 60                  # the same for a duel between two soldiers (/npcx duel). 0 = as long as it takes

@@ -446,7 +446,7 @@ battle start/new | both sides line up, a countdown, a horn, and they charge
   - countdown=0 3 5 10 | seconds before it starts
   - rounds=1 3 5 | best of so many
   - king=yes no | each side has a king, and who loses him loses the battle
-  - close=yes no | the side that's behind hits harder, so that it stays exciting
+  - close=yes no | yes = the side that's losing hits harder, so that it stays exciting; no = an honest fight
   - length=0 60 120 180 300 | about how long it should take, in seconds (0 = as long as it takes)
   - time=120 300 600 | over after so many seconds at the latest
   - lineup=yes no | do they line up first?
