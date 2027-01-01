@@ -394,7 +394,7 @@ final class AirStrike {
         Combat c = b.combat();
         Weapons.Kind k = Weapons.kind(p.getInventory().getItemInMainHand());
         if (k == Weapons.Kind.NONE || k == Weapons.Kind.OTHER || k == Weapons.Kind.BOW) return false;
-        if (near(p, foe) > Weapons.reach(k, Combat.cfg("reach", 3.0)) - 0.05) return false;
+        if (near(p, foe) > Weapons.reach(k, Combat.cfg("reach", 3.0) * b.combat().longArms) - 0.05) return false;
         Vector on = Los.attackPoint(p, foe);
         if (on == null || on.clone().subtract(p.getEyeLocation().toVector()).normalize().dot(Combat.dirOf((float) f.yaw, (float) f.pitch)) < 0.15) return false;
         look(p, on);

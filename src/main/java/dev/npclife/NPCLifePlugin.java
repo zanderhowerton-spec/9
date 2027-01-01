@@ -35,6 +35,11 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     private PatrolManager patrol;
     private SquadManager squads;
     private DogfightManager dogfights;
+    private SceneManager scenes;
+    private BattleManager battle;
+    private DuelManager duels;
+    private ShowManager show;
+    private TalkManager talk;
     private MountManager mounts;
     private DataSafety safety;
     private int leftCount;
@@ -57,6 +62,14 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
     PatrolManager patrol() { return patrol; }
     SquadManager squads() { return squads; }
     DogfightManager dogfights() { return dogfights; }
+    SceneManager scenes() { return scenes; }
+    BattleManager battle() { return battle; }
+    DuelManager duels() { return duels; }
+    ShowManager show() { return show; }
+    TalkManager talk() { return talk; }
+
+    /** Does one of them have it right now? */
+    boolean busy(LifeTrait t) { return lineup.has(t) || vultures.has(t) || patrol.has(t) || squads.has(t) || show.copying(t); }
     MountManager mounts() { return mounts; }
 
     /** One job per soldier: takes them out of whatever march, ring, retreat, line-up or flock they're in (except the one that asks). */
@@ -69,6 +82,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         if (but != patrol) patrol.release(ts);
         if (but != squads) squads.release(ts);
         if (but != dogfights) dogfights.release(ts);
+        show.release(ts);
     }
     int leftCount() { return leftCount; }
     SequenceRecorder recorder() { return recorder; }
@@ -110,6 +124,11 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         patrol = new PatrolManager(this);
         squads = new SquadManager(this);
         dogfights = new DogfightManager(this);
+        scenes = new SceneManager(this);
+        battle = new BattleManager(this);
+        duels = new DuelManager(this);
+        show = new ShowManager(this);
+        talk = new TalkManager(this);
         mounts = new MountManager(this);
         sequences = new SequenceManager(this);
         sequences.load();
@@ -130,6 +149,8 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         pc.setTabCompleter(cmd);
         brains.start();
         patrol.start();
+        show.start();
+        if (getConfig().getBoolean("hearts", false)) Looks.hearts(true);
         // Existing NPCs: attach the trait once Citizens has loaded them (and again later as a safety net).
         getServer().getScheduler().runTaskLater(this, this::attachAll, 40L);
         getServer().getScheduler().runTaskLater(this, this::attachAll, 400L);
@@ -138,9 +159,13 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        end(() -> { if (show != null) show.stopAll(); });                        // what they only hold or wear for a scene isn't saved either
         end(() -> { if (brains != null) brains.setFlyersDown(); });             // before anything is saved: nobody is saved in mid-air
         end(() -> { if (safety != null) safety.stop(); });                      // last copy of everyone's data + Citizens save
         end(CombatLog::stopAll);
+        end(() -> { if (battle != null) battle.stopAll(); });
+        end(() -> { if (duels != null) duels.stopAll(); });
+        end(() -> { if (talk != null) talk.stopAll(); });
         end(() -> { if (surround != null) surround.stopAll(); });
         end(() -> { if (retreat != null) retreat.stopAll(); });
         end(() -> { if (lineup != null) lineup.stopAll(); });
@@ -209,6 +234,10 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         if (n == null || !n.hasTrait(LifeTrait.class)) return;
         LifeTrait t = n.getOrAddTrait(LifeTrait.class);
         if (e.getEntity().isInsideVehicle()) e.getEntity().leaveVehicle();       // falls off the horse
+        talk.hush(t);
+        Poses.dead(t);
+        SceneManager.died(e.getEntity().getLocation());
+        if (e.getEntity() instanceof Player body) Bodies.fell(body);
 
         if (t.isArmy()) {                                                        // army NPCs: drop the whole kit (other NPCs keep Citizens' normal drops)
             if (getConfig().getBoolean("army-drop-items", true)) {
@@ -224,13 +253,16 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
             }
         }
 
+        for (ItemStack it : e.getDrops()) Looks.clean(it);                       // uniforms and banners are only for show
+        Props.died(t, e.getDrops());
         double chance = getConfig().getDouble("death-leave-chance", 100.0 / 3.0);
+        if (scenes.holds(t) || battle.fighting(t)) chance = 0;                    // he's needed for the next take
         if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) {
             leftCount++;
             final String name = org.bukkit.ChatColor.stripColor(n.getName());
             getServer().getScheduler().runTaskLater(this, () -> {                // leaves the game 1 second after dying - gone for good, can't be respawned
                 n.destroy();
-                if (getConfig().getBoolean("leave-message", true))           // the vanilla yellow "<name> left the game"
+                if (getConfig().getBoolean("leave-message", true) && !getConfig().getBoolean("clean-screen", false))   // the vanilla yellow "<name> left the game"
                     getServer().sendMessage(net.kyori.adventure.text.Component.translatable("multiplayer.player.left",
                             net.kyori.adventure.text.format.NamedTextColor.YELLOW, net.kyori.adventure.text.Component.text(name)));
             }, 20L);

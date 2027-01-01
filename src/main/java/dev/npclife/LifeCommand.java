@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 final class LifeCommand implements TabExecutor {
-    private static final List<String> SUBS = List.of("select", "behavior", "personality", "look", "jump", "sprint",
+    private static final List<String> SUBS = List.of("battle", "duel", "scene", "pose", "say", "chat", "clean", "select", "behavior", "personality", "look", "jump", "sprint",
             "sneak", "eat", "army", "horse", "team", "combat", "sprintjump", "use", "group", "sequence", "wander", "interact", "swing", "wave", "hold", "hotbar", "stop", "debug", "reload", "help");
     private static final List<String> BEH = List.of("enable", "disable", "randomize", "set", "personality", "info", "save",
             "probability", "cooldown", "duration", "toggle", "think", "awareness", "lookspeed", "speed", "affinity", "walkrange");
@@ -103,6 +103,13 @@ final class LifeCommand implements TabExecutor {
                 case "interact" -> { for (LifeTrait t : targets(s)) if (!t.brain().force(ActionType.INTERACT, -1)) err(s, "NPC " + t.getNPC().getId() + ": no door/lever/button/chest within 3 blocks."); }
                 case "swing" -> targets(s).forEach(t -> t.brain().swing(false));
                 case "wave" -> targets(s).forEach(t -> t.brain().wave());
+                case "battle" -> pl.battle().command(s, a, army);
+                case "duel" -> pl.duels().command(s, a, army);
+                case "scene" -> pl.scenes().command(s, a, army);
+                case "pose" -> pose(s, a, 1, army);
+                case "say", "talk" -> speak(s, a);
+                case "chat" -> chat(s, a);
+                case "clean", "cleanscreen" -> clean(s, a);
                 case "hold" -> {
                     if (a.length < 2) { err(s, "/npcx hold <MATERIAL>"); return true; }
                     Material m = Material.matchMaterial(a[1]);
@@ -125,6 +132,59 @@ final class LifeCommand implements TabExecutor {
         return true;
     }
 
+    /** pose <name|none> [seconds=] - for the selected ones, or (from /npcx army pose) for a whole team. */
+    void pose(CommandSender s, String[] a, int at, ArmyCommand army) {
+        String usage = "/npcx " + (at == 2 ? "army " : "") + "pose <" + String.join("|", Poses.NAMES) + "> [seconds=..]" + (at == 2 ? " [team=..|army=..|all]" : "");
+        String pose = a.length > at ? Poses.parse(a[at]) : null;
+        if (pose == null) { err(s, usage); return; }
+        Map<String, String> opt = ArmyCommand.options(a, at);
+        double sec = opt.containsKey("seconds") ? Math.max(0.2, Double.parseDouble(opt.get("seconds"))) : 0;
+        List<LifeTrait> picked = at == 2 ? army.picked(s, a, opt) : null, ts = new ArrayList<>(picked != null ? picked : targets(s));
+        int n = 0, not = 0;
+        for (LifeTrait t : ts) {
+            if (!t.getNPC().isSpawned()) continue;
+            if (!Poses.set(t, pose)) { not++; continue; }
+            n++;
+            if (sec > 0 && !pose.equals("none")) NPCLifePlugin.later((long) (sec * 20), () -> { if (pose.equals(Poses.of(t))) Poses.end(t); });
+        }
+        if (n + not == 0) { err(s, "Nobody there (select them, or add team=<name>)."); return; }
+        say(s, "<white>" + n + "</white> of them: " + (pose.equals("none") ? "back to normal" : pose) + "." + (not > 0 ? " <yellow>" + not + " can't right now (fighting, flying or on a horse).</yellow>" : "") + (pose.equals("none") ? "" : " <gray>" + (at == 2 ? "/npcx army pose none" : "/npcx pose none") + "</gray>"));
+    }
+
+    /** say <text>: a speech bubble. */
+    private void speak(CommandSender s, String[] a) {
+        String text = ShowManager.words(a, 1);
+        double sec = 0;
+        for (String x : a) if (x.toLowerCase(Locale.ROOT).startsWith("seconds=")) { sec = Double.parseDouble(x.substring(8)); text = text.replace(x, "").trim(); }
+        if (text.isBlank()) { err(s, "/npcx say <text> [seconds=..]   (a speech bubble over the head of the selected NPC)"); return; }
+        int n = 0;
+        for (LifeTrait t : targets(s)) if (pl.talk().say(t, text, sec, false)) n++;
+        if (n == 0) err(s, "Select the NPC first (/npc select, or /npcx select near 5).");
+    }
+
+    /** chat <text>: as if he had typed it. */
+    private void chat(CommandSender s, String[] a) {
+        String text = ShowManager.words(a, 1);
+        if (text.isBlank()) { err(s, "/npcx chat <text>   (the selected NPC writes it in the chat, like a player)"); return; }
+        List<LifeTrait> ts = targets(s);
+        if (ts.isEmpty()) { err(s, "Select the NPC first."); return; }
+        LifeTrait t = ts.get(0);
+        net.kyori.adventure.text.Component line = net.kyori.adventure.text.Component.text("<" + org.bukkit.ChatColor.stripColor(t.getNPC().getName()) + "> " + text);
+        for (Player p : Bukkit.getOnlinePlayers()) p.sendMessage(line);
+        Bukkit.getConsoleSender().sendMessage(line);
+    }
+
+    /** clean on|off: nothing on the screen that doesn't belong in the picture. */
+    private void clean(CommandSender s, String[] a) {
+        boolean now = pl.getConfig().getBoolean("clean-screen", false);
+        if (a.length < 2) { say(s, "Clean screen: " + (now ? "on" : "off") + ". <gray>/npcx clean on|off - no name tags on NPCs, no \"left the game\", no messages from guards</gray>"); return; }
+        boolean on = List.of("on", "yes", "true").contains(a[1].toLowerCase(Locale.ROOT));
+        pl.getConfig().set("clean-screen", on);
+        pl.saveConfig();
+        for (LifeTrait t : pl.brains().all()) Looks.tag(t, on ? "off" : "on");
+        say(s, on ? "Clean screen: no name tags on NPCs, nobody \"left the game\", no messages from guards." : "Name tags and messages are back.");
+    }
+
     private void help(CommandSender s) {
         say(s, "<yellow>Commands</yellow> (alias /npcx):");
         for (String l : new String[]{
@@ -142,6 +202,11 @@ final class LifeCommand implements TabExecutor {
                 "team create|add|hostile|list|info ...   <gray>- teams for players and NPCs (see /npcx team)</gray>",
                 "combat on|off|info|target|test|selftest ...   <gray>- PvP AI (see /npcx combat)</gray>",
                 "army route ... | army march <route|here|x y z> ... | army speech [seconds]   <gray>- march the army, give speeches</gray>",
+                "battle start <team|army> <team|army> [countdown=5] [rounds=3] [lineup=yes|no] [width=20] [distance=50] [time=300] | battle again | reset | stop | report   <gray>- both line up, countdown, horn, charge, bars, a winner</gray>",
+                "duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [then=battle] | duel stop   <gray>- two champions, everybody else in a ring round them</gray>",
+                "scene save <name> | scene reset [name] | scene list | delete   <gray>- everybody back to where he stood, alive, for another take</gray>",
+                "pose salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none [seconds=..] | say <text> | chat <text>   <gray>- for the selected NPCs</gray>",
+                "clean on|off   <gray>- no name tags, no \"left the game\" while you record</gray>",
                 "eat   <gray>- eat now (also happens automatically when the NPC gets hungry)</gray>",
                 "sprintjump [on|off]   <gray>- sprint + jump continuously while travelling</gray>",
                 "use continuous|once [sec]|stop   <gray>- hold right-click on the held item (eat/drink/block/bow pose)</gray>",
@@ -488,6 +553,7 @@ final class LifeCommand implements TabExecutor {
         if (a.length >= 2 && a[0].equalsIgnoreCase("horse")) { String[] b = new String[a.length + 1]; b[0] = "army"; System.arraycopy(a, 0, b, 1, a.length); return army.tab(b); }
         if (a.length >= 2 && a[0].equalsIgnoreCase("team")) return teamCmd.tab(a);
         if (a.length >= 2 && a[0].equalsIgnoreCase("combat")) return combatCmd.tab(a);
+        if (a.length >= 2 && List.of("battle", "duel", "scene", "pose", "clean").contains(a[0].toLowerCase(Locale.ROOT))) return army.tabShow(a);
         List<String> out = new ArrayList<>();
         if (a.length == 1) out.addAll(SUBS);
         else if (a.length == 2) {

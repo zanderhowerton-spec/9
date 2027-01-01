@@ -600,7 +600,7 @@ final class PatrolManager {
             a.hornAt = now;
             if (plugin.getConfig().getBoolean("patrol.horn", true)) p.getWorld().playSound(at, "item.goat_horn.sound.2", SoundCategory.PLAYERS, 5f, 1f);
             Player boss = a.starter == null ? null : Bukkit.getPlayer(a.starter);
-            if (boss != null && plugin.getConfig().getBoolean("patrol.message", true))
+            if (boss != null && plugin.getConfig().getBoolean("patrol.message", true) && !plugin.getConfig().getBoolean("clean-screen", false))
                 LifeCommand.say(boss, "<yellow>" + org.bukkit.ChatColor.stripColor(g.t.getNPC().getName()) + "</yellow> has spotted <red>" + org.bukkit.ChatColor.stripColor(foe.getName()) + "</red> at " + foe.getLocation().getBlockX() + " " + foe.getLocation().getBlockY() + " " + foe.getLocation().getBlockZ() + (a.attack ? "" : " (they only watch)"));
         }
         if (!a.attack) { if (g.mode == Mode.AIR && g.leg != Leg.LAPS) laps(g, foe, now); return; }

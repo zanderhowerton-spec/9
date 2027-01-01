@@ -24,7 +24,8 @@ final class TeamCommand {
         for (String l : new String[]{
                 "team create <name> | delete <name> | list | info <name>",
                 "team add <name> me|<player>|selected|army|near <radius>   <gray>(remove works the same way)</gray>",
-                "team hostile <teamA> <teamB> [on|off]   <gray>- teams that are enemies fight each other</gray>"})
+                "team hostile <teamA> <teamB> [on|off]   <gray>- teams that are enemies fight each other</gray>",
+                "team color <team|army> <red|blue|lime|..>   <gray>- for smoke, glow, uniforms, banners and bars</gray>"})
             LifeCommand.say(s, "<white>/npcx " + l);
     }
 
@@ -65,6 +66,15 @@ final class TeamCommand {
                     boolean on = a.length < 5 || !java.util.Set.of("false", "off", "no").contains(a[4].toLowerCase(Locale.ROOT));
                     tm.setHostile(name, b, on);
                     LifeCommand.say(s, "<white>" + name + "</white> and <white>" + b + "</white> are now " + (on ? "<red>enemies</red>." : "neutral."));
+                }
+                case "color", "colour" -> {
+                    if (name == null) { LifeCommand.err(s, "/npcx team color <team|army> <" + String.join("|", Paint.names()) + ">"); return; }
+                    if (a.length < 4) { LifeCommand.say(s, "The colour of <white>" + name + "</white> is " + tm.paint(name).name().toLowerCase(Locale.ROOT) + "."); return; }
+                    Paint p = Paint.of(a[3]);
+                    if (p == null) { LifeCommand.err(s, "There's no colour '" + a[3] + "'. Use " + String.join(", ", Paint.names()) + "."); return; }
+                    tm.setPaint(name, p);
+                    for (LifeTrait t : pl.brains().all()) if (name.equalsIgnoreCase(t.team()) || name.equalsIgnoreCase(t.armyName())) { if ("team".equals(t.opt("glow"))) Looks.glow(t, "team"); Looks.dress(t); }
+                    LifeCommand.say(s, "The colour of <white>" + name + "</white> is " + p.name().toLowerCase(Locale.ROOT) + " now: smoke, glow, uniforms, banners, bars.");
                 }
                 default -> help(s);
             }
@@ -124,13 +134,14 @@ final class TeamCommand {
 
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("create", "delete", "list", "info", "add", "remove", "hostile"));
+        if (a.length == 2) out.addAll(List.of("create", "delete", "list", "info", "add", "remove", "hostile", "color"));
         else if (a.length == 3 && !a[1].equalsIgnoreCase("create") && !a[1].equalsIgnoreCase("list")) out.addAll(pl.teams().names());
         else if (a.length == 4 && (a[1].equalsIgnoreCase("add") || a[1].equalsIgnoreCase("remove"))) {
             out.addAll(List.of("me", "selected", "army", "near"));
             for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
         } else if (a.length == 4 && a[1].equalsIgnoreCase("hostile")) out.addAll(pl.teams().names());
         else if (a.length == 5 && a[1].equalsIgnoreCase("hostile")) out.addAll(List.of("on", "off"));
+        else if (a.length == 4 && a[1].equalsIgnoreCase("color")) out.addAll(Paint.names());
         String last = a[a.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
         return out;

@@ -101,6 +101,21 @@ final class CombatListener implements Listener {
         if (attacker != null && e.getEntity() == attacker.target) attacker.onDealt(e.getFinalDamage());
     }
 
+    /** Who did how much to whom: for the report after a battle. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onAnyDamage(org.bukkit.event.entity.EntityDamageEvent e) {
+        Entity by = e instanceof EntityDamageByEntityEvent x ? x.getDamager() : e.getDamageSource().getCausingEntity();
+        if (by instanceof Projectile pr && pr.getShooter() instanceof Entity sh) by = sh;
+        if (by instanceof org.bukkit.entity.TNTPrimed tnt && tnt.getSource() != null) by = tnt.getSource();
+        if (by != null) NPCLifePlugin.get().battle().hit(by, e.getEntity(), e.getFinalDamage());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAnyDeath(org.bukkit.event.entity.EntityDeathEvent e) { NPCLifePlugin.get().battle().died(e.getEntity()); }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onItem(org.bukkit.event.entity.ItemSpawnEvent e) { SceneManager.dropped(e.getEntity()); }
+
     /** TNT dropped from the air: no holes in the ground, unless that was asked for. */
     @EventHandler(ignoreCancelled = true)
     public void onBomb(org.bukkit.event.entity.EntityExplodeEvent e) { if (SquadManager.bomb(e.getEntity())) e.blockList().clear(); }

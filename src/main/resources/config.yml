@@ -159,6 +159,20 @@ patrol:
   horn-seconds: 25            # ... at most this often
   message: true               # ... and whoever put them on guard gets a message
 
+# ---- battles (/npcx battle) ----
+battle:
+  view-distance: 250          # who is closer than this sees countdown, bars and winner
+  kill-feed: true             # every kill is named above the hotbar
+  celebrate-seconds: 9        # how long the winners celebrate
+
+# ---- the fallen (/npcx army bodies) ----
+bodies:
+  seconds: 0                  # soldiers stay lying where they died for this long. 0 = off
+  max: 120                    # at most this many at once
+
+hearts: false                 # hearts under everyone's name (/npcx army hearts on|off)
+clean-screen: false           # no name tags on NPCs, no "left the game", no messages from guards (/npcx clean on|off)
+
 # ---- flying together (/npcx army flyby, escort, airshow, airraid, fly <formation>) ----
 squadron:
   spacing: 3.2                # blocks between neighbours (spacing= overrides)

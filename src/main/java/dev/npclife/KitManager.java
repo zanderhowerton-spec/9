@@ -208,6 +208,7 @@ final class KitManager {
             boolean up = t.brain().flight.gliding();
             if (t.flyer() || up) ElytraGear.ensure(p);                           // elytra soldiers always get their elytra + rockets
             if (up) ElytraGear.wearElytra(p);                                    // in the air right now: keeps its wings on
+            Looks.dress(t);
         }
     }
 

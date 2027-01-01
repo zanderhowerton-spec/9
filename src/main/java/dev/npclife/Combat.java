@@ -385,6 +385,10 @@ final class Combat {
     }
 
     private void pickTarget() {
+        if (duel != null) {                                                       // just the two of them
+            if (target != duel && duel.isValid() && !duel.isDead()) { target = duel; ringCount = 0; lastSeenTarget = now; lastKnown = duel.getLocation().clone(); visible = true; visAt = now; }
+            return;
+        }
         String myTeam = t.team();
         TeamManager tm = NPCLifePlugin.get().teams();
         double view = cfg("view-distance", 150);
@@ -598,7 +602,7 @@ final class Combat {
         Weapons.Kind k = Weapons.kind(held);
         if (k == Weapons.Kind.BOW) { util.ranged(); return; }
         if (k == Weapons.Kind.NONE || k == Weapons.Kind.OTHER || now < itemSwapUntil) return;
-        double reach = Weapons.reach(k, cfg("reach", 3.0));
+        double reach = Weapons.reach(k, cfg("reach", 3.0) * longArms);
         Location eye = me.getEyeLocation();
         BoundingBox bb = target.getBoundingBox();
         Vector near = new Vector(clamp(eye.getX(), bb.getMinX(), bb.getMaxX()), clamp(eye.getY(), bb.getMinY(), bb.getMaxY()), clamp(eye.getZ(), bb.getMinZ(), bb.getMaxZ()));
@@ -665,6 +669,8 @@ final class Combat {
 
     boolean logOn;
     boolean suppressed;
+    double longArms = 1;                        // a giant reaches further
+    Entity duel;                                // in a duel: nobody else exists
     boolean onWatch;                            // on guard duty: its duty decides who goes for an enemy further off
     long calmUntil;
 
@@ -823,7 +829,7 @@ final class Combat {
             }
         }
         prevTargetAir = air;
-        if (!shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && dist < Weapons.reach(Weapons.Kind.SWORD, cfg("reach", 3.0)) + 1.5 && enemySwungRecently()
+        if (!shieldUp && shieldReactAt == 0 && now >= shieldNextAllowed && dist < Weapons.reach(Weapons.Kind.SWORD, cfg("reach", 3.0) * longArms) + 1.5 && enemySwungRecently()
                 && !(now >= nextAttack - 2 && dist < 3.2)) {
             if (rng.nextDouble() < prof.shieldUse * 0.55 * (0.5 + prof.skill)) {
                 shieldReactAt = now + prof.reactionTicks / 2 + rng.nextInt(3);
@@ -1024,7 +1030,7 @@ final class Combat {
         if (k != Weapons.Kind.SWORD && k != Weapons.Kind.AXE && k != Weapons.Kind.SPEAR) return d;
         // never settles where it can't reach them: it hits from a jump, and somebody lower or higher is further away than it looks
         BoundingBox bb = target.getBoundingBox();
-        double eye = me.getLocation().getY() + 1.9, up = Math.max(0, Math.max(eye - bb.getMaxY(), bb.getMinY() - eye)), r = Weapons.reach(k, cfg("reach", 3.0)) - 0.25;
+        double eye = me.getLocation().getY() + 1.9, up = Math.max(0, Math.max(eye - bb.getMaxY(), bb.getMinY() - eye)), r = Weapons.reach(k, cfg("reach", 3.0) * longArms) - 0.25;
         return Math.max(1.2, Math.min(d, Math.sqrt(Math.max(1, r * r - up * up)) - 0.1 - tooShort));
     }
 

@@ -75,6 +75,11 @@ final class ArmyCommand {
                 case "airraid", "raid", "bomb" -> pl.squads().airraid(s, a, this);
                 case "dogfight", "airfight" -> pl.dogfights().command(s, a, this);
                 case "trail", "smoke" -> option(s, a, "trail");
+                case "volley", "mimic", "copy", "celebrate", "party", "bow", "salute", "warcry", "battlecry", "roar", "chant", "shout", "wall", "shieldwall", "advance", "write", "spell" -> pl.show().command(s, a, this);
+                case "pose" -> lc.pose(s, a, 2, this);
+                case "glow", "nametags", "nametag", "tags", "size", "scale", "uniform", "banner", "banners", "flag" -> look(s, a);
+                case "hearts" -> hearts(s, a);
+                case "bodies", "corpses" -> bodies(s, a);
                 case "airstyle", "airattack" -> option(s, a, "air");
                 case "horse", "horses", "mount" -> horse(s, a);
                 case "spread" -> spread(s, a);
@@ -107,6 +112,14 @@ final class ArmyCommand {
                 "army lineup [here|<x y z>] [size=<soldiers>] [width=<side by side>] [rows=<n>] [spacing=2] [gap=2.5] [face=front|me|<enemy>] [team=..|army=..|all] | lineup width|size|rows|spacing|gap|face <value> | lineup info|stop   <gray>- they stand in ranks and wait for the attack</gray>",
                 "army attack [enemyTeam|enemyArmy|player] [team=..|army=..|all]   <gray>- line-ups charge rank by rank, vultures come down on them</gray>",
                 "army vultures <enemyTeam|enemyArmy|player> [radius=18] [height=25] [team=..|army=..|all] | army vultures stop   <gray>- elytra soldiers circle over them until you say attack</gray>",
+                "army volley <enemy|here|x y z> [waves=3] [pause=2] [fire=yes] [spread=2.5] [team=..|army=..|all] | army volley stop   <gray>- everyone draws, holds and lets go together (here = where you look)</gray>",
+                "army wall [blocks] [speed=slow|normal] [shields=yes|no] [team=..|army=..|all] | army wall stop   <gray>- a line-up walks forward in step, shields up</gray>",
+                "army warcry [text] | army chant <text> | army salute [seconds] | army bow [seconds] | army celebrate [seconds] [fireworks=no]   [team=..|army=..|all]",
+                "army mimic on|off [move=no] [team=..|army=..|all]   <gray>- they do everything you do</gray>",
+                "army write <text> [spacing=2] [team=..|army=..|all]   <gray>- they stand as letters on the ground</gray>",
+                "army pose <salute|point|raise|present|block|aim|horn|sit|lie|crawl|kneel|none> [seconds=..] [team=..|army=..|all]",
+                "army uniform <team|color|off> [pieces=chestplate,..] | army banner <team|color|off> [share=10%] | army glow <team|color|off> | army size <0.2-8|normal>   [team=..|army=..|all]",
+                "army nametags on|off|hover [team=..|army=..|all] | army hearts on|off | army bodies on|off|<seconds>|clear   <gray>- the fallen stay lying</gray>",
                 "army patrol [here|<x y z>|<player>] [radius=60] [height=25] [attack=yes|no] [rest=yes|no] [pairs=auto|yes|no] [team=..|army=..|all] | army patrol stop | info   <gray>- guard duty: elytra soldiers fly their rounds over an area (the others walk), go for enemies who come in, and are still at it after a restart</gray>",
                 "army fly <v|arrow|line|diamond|heart|star|...> [radius=50] [height=28] [spacing=3.2] [trail=..] [team=..|army=..|all]   <gray>- round and round in formation</gray>",
                 "army flyby [v|arrow|line|diamond|heart|...] [text=GG] [from=front|behind|left|right] [height=18] [passes=1] [trail=..] [team=..|army=..|all] | army flyby stop   <gray>- in formation over your head, or a word across the sky</gray>",
@@ -603,7 +616,7 @@ final class ArmyCommand {
     }
 
     /** Is the body of the one that was killed still lying around? (The server doesn't take a second one with the same id.) */
-    private static boolean bodyThere(NPC n) {
+    static boolean bodyThere(NPC n) {
         try { return Bukkit.getEntity(n.getMinecraftUniqueId()) != null; } catch (LinkageError ex) { return false; }   // (an older Citizens)
     }
 
@@ -1331,6 +1344,82 @@ final class ArmyCommand {
         LifeCommand.say(s, name + ": <white>" + (back ? usual : v) + "</white> for everybody, new soldiers too (saved).");
     }
 
+    /** army glow|nametags|size|uniform|banner: how they look. */
+    private void look(CommandSender s, String[] a) {
+        String what = switch (a[1].toLowerCase(Locale.ROOT)) { case "nametag", "tags", "nametags" -> "nametags"; case "scale", "size" -> "size"; case "banners", "flag", "banner" -> "banner"; default -> a[1].toLowerCase(Locale.ROOT); };
+        Map<String, String> opt = options(a, 2);
+        String colors = "team|red|blue|..|off", usage = "/npcx army " + switch (what) {
+            case "glow" -> "glow <" + colors + ">";
+            case "nametags" -> "nametags <on|off|hover>";
+            case "size" -> "size <0.2-8|normal>   (1 = normal, 3 = a giant, 0.5 = a dwarf)";
+            case "uniform" -> "uniform <" + colors + "> [pieces=chestplate,leggings,boots,helmet]";
+            default -> "banner <" + colors + "> [share=10%|count=5]";
+        } + " [team=..|army=..|all]";
+        String v = a.length > 2 && !a[2].contains("=") && !List.of("all", "selected").contains(a[2].toLowerCase(Locale.ROOT)) ? a[2].toLowerCase(Locale.ROOT) : null;
+        if (v == null) { LifeCommand.err(s, usage); return; }
+        for (String k : opt.keySet()) if (!List.of("team", "army", "pieces", "share", "count").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + usage); return; }
+        boolean off = List.of("off", "none", "no", "normal", "default", "reset").contains(v);
+        if (List.of("glow", "uniform", "banner").contains(what) && !off && !v.equals("team") && !v.equals("on") && Paint.of(v) == null) { LifeCommand.err(s, "There's no colour '" + v + "'. Use team, off or " + String.join(", ", Paint.names()) + "."); return; }
+        if (what.equals("nametags") && !List.of("on", "off", "hover").contains(v)) { LifeCommand.err(s, usage); return; }
+        if (what.equals("size") && !off) try { double d = Double.parseDouble(v); if (d < 0.2 || d > 8) { LifeCommand.err(s, "Between 0.2 and 8, please."); return; } } catch (NumberFormatException ex) { LifeCommand.err(s, usage); return; }
+        String pieces = null;
+        if (opt.containsKey("pieces")) {
+            List<String> ok = new ArrayList<>();
+            for (String p : opt.get("pieces").toLowerCase(Locale.ROOT).split(",")) {
+                String q = switch (p.trim()) { case "chest", "chestplate", "shirt", "body" -> "chestplate"; case "legs", "leggings", "pants" -> "leggings"; case "boots", "feet" -> "boots"; case "helmet", "head", "hat" -> "helmet"; default -> null; };
+                if (q == null) { LifeCommand.err(s, "pieces= chestplate, leggings, boots, helmet."); return; }
+                ok.add(q);
+            }
+            pieces = String.join(",", ok);
+        }
+        List<LifeTrait> picked = picked(s, a, opt), ts = new ArrayList<>(picked != null ? picked : lc.targets(s));
+        ts.removeIf(t -> t.getNPC().isSpawned() && !(t.getNPC().getEntity() instanceof Player));
+        if (ts.isEmpty()) { LifeCommand.err(s, "Nobody there (select soldiers, or add team=<name> / army=<name> / all)."); return; }
+        if (what.equals("banner") && !off) {                                          // a few of them carry one: the ones who have one already first
+            int n = opt.containsKey("count") ? share(opt.get("count").replace("%", ""), ts.size()) : opt.containsKey("share") ? share(opt.get("share").endsWith("%") ? opt.get("share") : opt.get("share") + "%", ts.size()) : picked == null ? ts.size() : Math.max(1, ts.size() / 10);
+            if (n < 0) { LifeCommand.err(s, usage); return; }
+            java.util.Collections.shuffle(ts, rng);
+            ts.sort(Comparator.comparing(t -> t.opt("banner") == null));
+            for (LifeTrait t : ts.subList(n, ts.size())) Looks.unbanner(t);
+            ts = new ArrayList<>(ts.subList(0, n));
+        }
+        for (LifeTrait t : ts) switch (what) {
+            case "glow" -> Looks.glow(t, off ? null : v);
+            case "nametags" -> Looks.tag(t, v);
+            case "size" -> { t.setOpt("size", off || Double.parseDouble(v) == 1 ? null : v); Looks.dress(t); }
+            case "uniform" -> { t.setOpt("uniform", off ? null : pieces == null ? v : v + "," + pieces); Looks.dress(t); }
+            default -> { if (off) Looks.unbanner(t); else { t.setOpt("banner", v); Looks.dress(t); } }
+        }
+        LifeCommand.say(s, "<white>" + ts.size() + "</white> of them: " + switch (what) {
+            case "glow" -> off ? "no more glow" : "glow " + (v.equals("team") || v.equals("on") ? "in the colour of their team" : v);
+            case "nametags" -> v.equals("off") ? "no name tags" : v.equals("hover") ? "name tags only when you look right at them" : "name tags";
+            case "size" -> off ? "back to normal size" : "size " + v;
+            case "uniform" -> off ? "their own armour again" : "a " + (v.equals("team") || v.equals("on") ? "uniform in the colour of their team" : v + " uniform") + " <gray>(their armour protects exactly as before)</gray>";
+            default -> off ? "no more banners" : "a banner over their heads";
+        } + ".");
+    }
+
+    private void hearts(CommandSender s, String[] a) {
+        if (a.length < 3) { LifeCommand.say(s, "Hearts under the names: " + (Looks.heartsOn() ? "on" : "off") + ". <gray>/npcx army hearts on|off</gray>"); return; }
+        boolean on = List.of("on", "yes", "true").contains(a[2].toLowerCase(Locale.ROOT));
+        if (!Looks.hearts(on)) { LifeCommand.err(s, "Another plugin shows something under the names already."); return; }
+        pl.getConfig().set("hearts", on);
+        pl.saveConfig();
+        LifeCommand.say(s, on ? "Everyone's hearts are shown under his name (from up close, like the game does it)." : "No more hearts under the names.");
+    }
+
+    private void bodies(CommandSender s, String[] a) {
+        String v = a.length > 2 ? a[2].toLowerCase(Locale.ROOT) : "";
+        if (v.equals("clear")) { LifeCommand.say(s, "<white>" + Bodies.clear(null, null) + "</white> bodies cleared away."); return; }
+        double sec;
+        if (v.equals("on")) sec = Bodies.seconds() > 0 ? Bodies.seconds() : 60;
+        else if (List.of("off", "no").contains(v)) sec = 0;
+        else try { sec = Math.max(0, Math.min(86400, Double.parseDouble(v))); } catch (NumberFormatException ex) { LifeCommand.say(s, "The fallen stay lying: " + (Bodies.seconds() > 0 ? "for " + trim(Bodies.seconds()) + " seconds" : "no") + ". <gray>/npcx army bodies on|off|<seconds>|clear</gray>"); return; }
+        pl.getConfig().set("bodies.seconds", sec);
+        pl.saveConfig();
+        LifeCommand.say(s, sec > 0 ? "From now on the fallen stay lying for <white>" + trim(sec) + "</white> seconds." : "The fallen don't stay lying any more.");
+    }
+
     private static boolean isNum(String x) { try { Double.parseDouble(x); return true; } catch (NumberFormatException ex) { return false; } }
 
     /**
@@ -1776,6 +1865,31 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     private void groups(List<String> out) { for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
 
+    /** Suggestions for battles, duels, scenes and poses. */
+    List<String> tabShow(String[] a) {
+        List<String> out = new ArrayList<>(), groups = new ArrayList<>(pl.teams().names());
+        groups.addAll(armyNames());
+        String sub = a[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "battle" -> {
+                if (a.length == 2) out.addAll(List.of("start", "again", "reset", "stop", "report"));
+                else if (a[1].equalsIgnoreCase("start")) { if (a.length <= 4) out.addAll(groups); else out.addAll(List.of("countdown=5", "rounds=3", "lineup=no", "width=20", "distance=50", "time=300")); }
+            }
+            case "duel" -> { if (a.length <= 3) { out.addAll(groups); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); if (a.length == 2) out.add("stop"); } else out.addAll(List.of("ring=no", "countdown=3", "then=battle")); }
+            case "scene" -> {
+                if (a.length == 2) out.addAll(List.of("save", "reset", "list", "delete"));
+                else if (a.length == 3 && !a[1].equalsIgnoreCase("save")) out.addAll(pl.scenes().names());
+                else if (a[1].equalsIgnoreCase("save")) { out.addAll(List.of("all", "radius=80")); groups(out); }
+            }
+            case "pose" -> { if (a.length == 2) out.addAll(Poses.NAMES); else out.add("seconds=4"); }
+            case "clean" -> out.addAll(List.of("on", "off"));
+            default -> { }
+        }
+        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
+        out.removeIf(x -> !x.toLowerCase(Locale.ROOT).startsWith(last));
+        return new ArrayList<>(new LinkedHashSet<>(out));
+    }
+
     /** Suggestions for what flies. */
     private void tabAir(String[] a, List<String> out) {
         List<String> foes = new ArrayList<>(pl.teams().names()), smoke = new ArrayList<>(List.of("trail=team", "trail=rainbow", "trail=red", "trail=blue", "trail=white"));
@@ -1791,6 +1905,17 @@ final class ArmyCommand {
             case "dogfight" -> { if (first) { out.add("stop"); out.addAll(foes); } else out.add("seconds=60"); }
             case "trail", "smoke" -> { if (first) { out.addAll(List.of("off", "team", "rainbow", "default")); out.addAll(Paint.names()); } out.add("all"); }
             case "airstyle" -> { if (first) { out.addAll(AirStrike.STYLES); out.add("default"); } out.add("all"); }
+            case "volley" -> { if (first) { out.addAll(List.of("here", "stop")); out.addAll(foes); } else out.addAll(List.of("waves=3", "pause=2", "fire=yes", "spread=2.5", "all")); }
+            case "mimic" -> { if (first) out.addAll(List.of("on", "off")); out.addAll(List.of("move=no", "all")); }
+            case "celebrate" -> out.addAll(List.of("10", "fireworks=no", "all"));
+            case "salute", "bow", "warcry", "chant", "write" -> out.add("all");
+            case "wall" -> { if (first) out.addAll(List.of("20", "40", "stop")); out.addAll(List.of("speed=slow", "speed=normal", "shields=no", "all")); }
+            case "pose" -> { if (first) out.addAll(Poses.NAMES); out.addAll(List.of("seconds=4", "all")); }
+            case "glow", "uniform", "banner" -> { if (first) { out.addAll(List.of("team", "off")); out.addAll(Paint.names()); } if (a[1].equalsIgnoreCase("banner")) out.addAll(List.of("share=10%", "count=5")); if (a[1].equalsIgnoreCase("uniform")) out.add("pieces=chestplate"); out.add("all"); }
+            case "nametags" -> { if (first) out.addAll(List.of("on", "off", "hover")); out.add("all"); }
+            case "size" -> { if (first) out.addAll(List.of("normal", "0.5", "1.5", "2", "3", "5")); out.add("all"); }
+            case "hearts" -> { out.addAll(List.of("on", "off")); return; }
+            case "bodies" -> { out.addAll(List.of("on", "off", "30", "120", "clear")); return; }
             case "fly" -> { if (first) { out.addAll(Shapes.NAMES); out.remove("circle"); out.add("circle"); } else if (Shapes.parse(a[2]) != null && !a[2].equalsIgnoreCase("circle")) { out.addAll(List.of("radius=50", "height=28", "spacing=3.2", "speed=1.0")); out.addAll(smoke); } }
             default -> { return; }
         }
@@ -1800,7 +1925,7 @@ final class ArmyCommand {
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
         if (a.length >= 3) tabAir(a, out);
-        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
+        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "volley", "wall", "warcry", "chant", "salute", "bow", "celebrate", "mimic", "write", "pose", "glow", "uniform", "banner", "size", "nametags", "hearts", "bodies", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }

@@ -90,6 +90,14 @@ final class Cleanup {
         return w != null && w.isChunkLoaded(s.x >> 4, s.z >> 4) && undo(w, s, e);
     }
 
+    /** Everything in that part of the world goes back right now (a scene is set up for another take). */
+    static void now(World w, org.bukkit.util.BoundingBox box) {
+        for (Map.Entry<Spot, Entry> x : new java.util.ArrayList<>(spots.entrySet())) {
+            Spot s = x.getKey();
+            if (s.world().equals(w.getUID()) && box.contains(s.x() + 0.5, s.y() + 0.5, s.z() + 0.5) && tryNow(s, x.getValue())) spots.remove(s);
+        }
+    }
+
     static void tick(long now) { spots.entrySet().removeIf(x -> x.getValue().due <= now && tryNow(x.getKey(), x.getValue())); }
 
     // ------------------------------------------------------------------ over a restart

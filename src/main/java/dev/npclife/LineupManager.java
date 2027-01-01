@@ -50,6 +50,10 @@ final class LineupManager {
         double spacing, gap;
         String foe;                                                                // whom they face, and attack if nobody else is named
         boolean told;
+        boolean fixed, calm;                                                        // everyone on a place of his own, not in ranks; nobody steps out, whatever happens
+        double gone, going, pace;                                                   // the whole line walks forward: that far already, that far to go, that fast
+        boolean shields;
+        final Map<Integer, Location> base = new HashMap<>();
         Runnable ready;                                                            // once, when they all stand (or nearly all, and the rest can't get there)
         long readyAt = -1;
         Line(List<LifeTrait> pool, UUID starter) { this.pool = pool; this.starter = starter; }
@@ -160,6 +164,72 @@ final class LineupManager {
         if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 1L, 2L);
         return l;
     }
+    /** Everyone to a place of his own, looking the way it says, and there they stay: a scene that is set up again, a ring of spectators. */
+    Line hold(UUID starter, Map<LifeTrait, Location> at, boolean calm, Runnable ready) {
+        Map<LifeTrait, Location> ok = new LinkedHashMap<>(at);
+        ok.keySet().removeIf(t -> !t.getNPC().isSpawned());
+        if (ok.isEmpty()) return null;
+        plugin.release(new ArrayList<>(ok.keySet()), null);
+        Line l = new Line(new ArrayList<>(ok.keySet()), starter);
+        l.fixed = true; l.calm = calm; l.ready = ready;
+        l.spacing = 2; l.gap = 2.5;
+        for (Map.Entry<LifeTrait, Location> e : ok.entrySet()) {
+            if (l.world == null) { l.world = e.getValue().getWorld(); l.front = e.getValue().clone(); l.face = e.getValue().getYaw(); }
+            Place p = new Place();
+            p.at = e.getValue().clone();
+            p.yaw = e.getValue().getYaw();
+            p.pitch = (float) Math.max(-20, Math.min(20, e.getValue().getPitch()));
+            p.jumpy = rng.nextDouble() < 0.7;
+            p.bestAt = now();
+            begin(e.getKey());
+            l.places.put(e.getKey().getNPC().getId(), p);
+        }
+        lines.add(l);
+        if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::step, 1L, 2L);
+        return l;
+    }
+
+    /** The line-ups these soldiers stand in. */
+    List<Line> of(List<LifeTrait> ts) { List<Line> o = new ArrayList<>(); for (Line l : lines) for (LifeTrait t : ts) if (l.places.containsKey(t.getNPC().getId())) { o.add(l); break; } return o; }
+
+    /** The whole line walks forward, in step, shields up if they have one. */
+    void advance(Line l, double blocks, double pace, boolean shields) {
+        halt(l);
+        for (Map.Entry<Integer, Place> e : l.places.entrySet()) l.base.put(e.getKey(), e.getValue().at.clone());
+        l.gone = 0; l.going = blocks; l.pace = pace; l.shields = shields;
+        for (LifeTrait t : l.pool) if (l.places.containsKey(t.getNPC().getId())) shield(t, shields);
+    }
+
+    /** ... and stands still again. */
+    void halt(Line l) {
+        if (l.going > 0) { double r = Math.toRadians(l.face); l.front.add(-Math.sin(r) * l.gone, 0, Math.cos(r) * l.gone); }
+        l.going = 0; l.gone = 0; l.base.clear();
+    }
+
+    private static void shield(LifeTrait t, boolean up) {
+        if (!t.getNPC().isSpawned() || !(t.getNPC().getEntity() instanceof Player p)) return;
+        if (up && p.getInventory().getItemInOffHand().getType() != org.bukkit.Material.SHIELD) return;
+        t.brain().combat().shieldUp = up;
+        MetaUtil.set(t.getNPC(), "USING_OFFHAND_ITEM", up);
+    }
+
+    private void walkOn(Line l) {
+        double was = l.gone, r = Math.toRadians(l.face);
+        l.gone = Math.min(l.going, l.gone + l.pace * 2);
+        int late = 0;
+        for (LifeTrait t : l.pool) { Place p = l.places.get(t.getNPC().getId()); if (p != null && t.getNPC().isSpawned() && Mount.flat(t.getNPC().getEntity().getLocation(), p.at) > 1.6) late++; }
+        if (late * 3 > l.places.size()) { l.gone = was; return; }                       // waits for the ones who fell back
+        for (Map.Entry<Integer, Place> e : l.places.entrySet()) {
+            Location b = l.base.get(e.getKey());
+            if (b == null) continue;
+            Place p = e.getValue();
+            double x = b.getX() - Math.sin(r) * l.gone, z = b.getZ() + Math.cos(r) * l.gone;
+            if ((int) Math.floor(x) != p.at.getBlockX() || (int) Math.floor(z) != p.at.getBlockZ()) { Location g = Ground.standable(l.world, x, z, p.at.getBlockY()); if (g != null && Math.abs(g.getY() - p.at.getY()) <= 1.3) p.at.setY(g.getY()); }
+            p.at.setX(x); p.at.setZ(z);
+        }
+        if (l.gone >= l.going) halt(l);
+    }
+
     /** Is that line-up still standing (or on its way there)? */
     boolean stands(Line l) { return lines.contains(l); }
     boolean complete(Line l) { return lines.contains(l) && l.told; }
@@ -242,6 +312,8 @@ final class LineupManager {
     // ------------------------------------------------------------------ who stands where
     /** Gives everyone a place - whoever is closest to it, so nobody has to cross the whole formation. */
     private void layout(Line l) {
+        if (l.fixed) { l.pool.removeIf(t -> !t.getNPC().isSpawned() && !t.away()); return; }
+        halt(l);
         l.pool.removeIf(t -> !t.getNPC().isSpawned() && !t.away());
         List<LifeTrait> in = new ArrayList<>();
         for (LifeTrait t : l.pool) if (t.getNPC().isSpawned() && t.getNPC().getEntity().getWorld() == l.world) in.add(t);
@@ -324,6 +396,7 @@ final class LineupManager {
 
     private void free(LifeTrait t) {
         Brain b = t.brain();
+        if (b.combat().shieldUp && !b.combat().engaged()) shield(t, false);
         b.combat().suppressed = false;
         b.combat().calmUntil = 0;
         b.eatManaged = false;
@@ -408,6 +481,7 @@ final class LineupManager {
         long now = now();
         for (Line l : new ArrayList<>(lines)) {
             boolean fell = false, all = !l.places.isEmpty();
+            if (l.going > 0) walkOn(l);
             int late = 0;
             for (Iterator<LifeTrait> mi = l.pool.iterator(); mi.hasNext();) {
                 LifeTrait t = mi.next();
@@ -424,6 +498,7 @@ final class LineupManager {
                 if (p.launchAt >= 0 && now >= p.launchAt) {                          // off they go
                     l.places.remove(t.getNPC().getId());
                     mi.remove();
+                    if (l.shields) shield(t, false);
                     free(t);
                     if (!t.combatOn()) t.setCombatMode("on");
                     if (p.victim != null && p.victim.isValid() && !p.victim.isDead()) t.brain().combat().chargeAt(p.victim);
@@ -460,7 +535,7 @@ final class LineupManager {
         Entity e = t.getNPC().getEntity();
         Location at = e.getLocation();
         double dx = p.at.getX() - at.getX(), dz = p.at.getZ() - at.getZ(), d = Math.hypot(dx, dz);
-        if (!p.defending && now - c.lastHurtTick <= 6 && c.revenge != null && t.combatOn() && plugin.getConfig().getBoolean("lineup.defend", true)) {   // attacked: defends itself, then falls in again
+        if (!p.defending && !l.calm && now - c.lastHurtTick <= 6 && c.revenge != null && t.combatOn() && plugin.getConfig().getBoolean("lineup.defend", true)) {   // attacked: defends itself, then falls in again
             p.defending = true; p.since = now;
             c.suppressed = false;
             c.calmUntil = now + 20 * 120;                                            // only against whoever is right there
@@ -515,7 +590,8 @@ final class LineupManager {
             return there;
         }
         if (d > 0.1 && Brain.feetOnBlock(e)) {                                       // the last step onto its exact place
-            double v = Math.min(0.14, d * 0.4);
+            double v = Math.min(l.going > 0 ? 0.2 : 0.14, d * 0.4);
+            if (l.going > 0 && p.at.getY() - at.getY() > 0.5) { b.hop(); return false; }   // up a step
             e.setVelocity(new Vector(dx / d * v, e.getVelocity().getY(), dz / d * v));
         }
         if (Float.isNaN(p.body)) p.body = at.getYaw();                               // (its own: turning the head turns the yaw the server knows as well)

@@ -142,6 +142,7 @@ final class Brain {
 
     /** Stops whatever the NPC was doing so a fight / march / speech can take over. */
     void combatBegin() {
+        Poses.end(t);
         for (Active a : new LinkedHashSet<>(slots.values())) finish(a, true);
         lookOn = false; autoSneak = false; sprintJump = false; manualHop = false;
         if (eating) abortEat();

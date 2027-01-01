@@ -208,7 +208,12 @@ public class LifeTrait extends Trait {
         unloaded = why == DespawnReason.CHUNK_UNLOAD || why == DespawnReason.WORLD_UNLOAD;
         onDespawn();
     }
-    @Override public void onSpawn() { awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); brain.mount.respawned(); applyKitLater(); }
+    @Override public void onSpawn() {
+        awayAt = -1; bodies++; ensureCenter(); NPCLifePlugin.get().brains().register(this); brain.flight.thaw(); brain.mount.respawned(); applyKitLater();
+        if (!opts.isEmpty()) NPCLifePlugin.later(8, () -> Looks.dress(this));
+        if (NPCLifePlugin.get().getConfig().getBoolean("clean-screen", false)) Looks.tag(this, "off");
+        Poses.again(this);
+    }
     @Override public void onDespawn() { brain.flight.freeze(); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
     @Override public void onRemove() { awayAt = -1; brain.mount.riderGone(DespawnReason.REMOVAL); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
 
