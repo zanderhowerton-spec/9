@@ -317,7 +317,7 @@ final class BattleManager {
         b.last = false; b.force = 1;
         b.scores.clear(); b.hitBy.clear(); b.idle.clear();
         for (Side x : b.side) { x.fallen.clear(); x.began = alive(x).size(); }
-        for (String p : teams(b.side[0])) for (String q : teams(b.side[1])) if (!plugin.teams().areHostile(p, q)) { plugin.teams().setHostile(p, q, true); b.madeEnemies = true; }
+        for (String p : teams(b.side[0])) for (String q : teams(b.side[1])) if (!plugin.teams().areHostile(p, q)) { plugin.teams().atWar(p, q, true); b.madeEnemies = true; }
         title(Component.text("FIGHT!", NamedTextColor.GOLD, TextDecoration.BOLD), Component.empty(), 0, 900, 500);
         for (int i = 0; i < 2; i++) {
             List<Entity> foes = alive(b.side[1 - i]);
@@ -458,7 +458,7 @@ final class BattleManager {
         b.viewers.clear();
         uncrown(b);
         plugin.show().calm(both(b));
-        if (b.madeEnemies) { b.madeEnemies = false; for (String p : teams(b.side[0])) for (String q : teams(b.side[1])) plugin.teams().setHostile(p, q, false); }   // (they were at peace before)
+        if (b.madeEnemies) { b.madeEnemies = false; for (String p : teams(b.side[0])) for (String q : teams(b.side[1])) plugin.teams().atWar(p, q, false); }   // (they were at peace before)
         for (LifeTrait t : both(b)) {
             Combat c = t.brain().combat();
             if (plugin.lineup().has(t)) continue;

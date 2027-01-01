@@ -138,8 +138,12 @@ final class TeamManager {
 
     boolean areHostile(String a, String b) {
         if (a == null || b == null || a.equalsIgnoreCase(b)) return false;
-        return hostile.contains(key(a.toLowerCase(Locale.ROOT), b.toLowerCase(Locale.ROOT)));
+        String k = key(a.toLowerCase(Locale.ROOT), b.toLowerCase(Locale.ROOT));
+        return hostile.contains(k) || lent.contains(k);
     }
+
+    private final Set<String> lent = new HashSet<>();                              // enemies only for a battle that's going on right now: never saved
+    void atWar(String a, String b, boolean on) { String k = key(a.toLowerCase(Locale.ROOT), b.toLowerCase(Locale.ROOT)); if (on) lent.add(k); else lent.remove(k); }
 
     void setHostile(String a, String b, boolean on) {
         String k = key(a.toLowerCase(Locale.ROOT), b.toLowerCase(Locale.ROOT));
@@ -150,7 +154,9 @@ final class TeamManager {
     List<String> enemiesOf(String team) {
         List<String> out = new ArrayList<>();
         String t = team.toLowerCase(Locale.ROOT);
-        for (String h : hostile) {
+        Set<String> both = new HashSet<>(hostile);
+        both.addAll(lent);
+        for (String h : both) {
             String[] p = h.split("\\|");
             if (p.length == 2) { if (p[0].equals(t)) out.add(p[1]); else if (p[1].equals(t)) out.add(p[0]); }
         }
