@@ -78,7 +78,7 @@ final class Looks {
         if (own) resized.add(t.getNPC().getId());
         AttributeInstance a = p.getAttribute(Attribute.SCALE);
         if (a != null && Math.abs(a.getBaseValue() - scale(t)) > 1e-3) a.setBaseValue(scale(t));
-        t.brain().combat().longArms = Math.max(1, scale(t));
+        t.brain().combat().longArms = 1 + Math.max(0, scale(t) - 1) * 0.43;            // from his height it's a long way down to them
     }
 
     // ------------------------------------------------------------------ uniforms and banners

@@ -327,6 +327,8 @@ final class ArmyCommand {
             if (t.ownNoDeaggro() != null) m.put("nodeaggro", t.ownNoDeaggro());
             for (String k : LifeTrait.TRAPS) if (t.ownTrap(k) != null) m.put("trap-" + k, t.ownTrap(k));
             Map<String, String> own = new java.util.TreeMap<>(t.opts());
+            String lent = own.remove("lent");                                    // (the crown of a battle that's going on right now)
+            if (lent != null) for (String k : lent.split(" ")) own.remove(k);
             own.remove("duty");                                                  // (his guard duty belongs to a place)
             if (!own.isEmpty()) m.put("looks", own);
             for (String g : new String[]{t.team(), t.armyName()})

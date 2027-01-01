@@ -159,6 +159,7 @@ final class BattleManager {
         Location mid = new Location(w, (ma.getX() + mb.getX()) / 2, (ma.getY() + mb.getY()) / 2, (ma.getZ() + mb.getZ()) / 2);
         Battle b = new Battle(sd[0], sd[1], w, mid, s instanceof Player p ? p.getUniqueId() : null, rounds, count, limit, lines);
         for (Side x : sd) { x.began = alive(x).size(); x.bar = BossBar.bossBar(Component.empty(), 1f, x.paint.bar, BossBar.Overlay.PROGRESS); }
+        if (was != null) plugin.scenes().drop(was.scene);
         b.length = length;
         b.kings = List.of("yes", "on", "true").contains(opt.getOrDefault("king", "no").toLowerCase(Locale.ROOT));
         if (b.kings) for (Side x : sd) if (x.soldiers.isEmpty()) { now = null; LifeCommand.err(s, "'" + x.name + "' has no soldier who could be king."); return; }
@@ -377,6 +378,7 @@ final class BattleManager {
                 x.king = x.soldiers.stream().filter(t -> t.getNPC().isSpawned()).max(Comparator.comparingDouble(t -> (t.getNPC().getUniqueId().equals(lead) || t.getNPC().getEntity().getUniqueId().equals(lead) ? 10 : 0) + t.skill())).orElse(x.soldiers.get(0));
                 if (x.king.opt("health") == null) { x.king.setOpt("health", "40"); x.lent = true; }
                 if (x.king.opt("glow") == null) { Looks.glow(x.king, x.paint.name().toLowerCase(Locale.ROOT)); x.glowing = true; }
+                x.king.setOpt("lent", (x.lent ? "health " : "") + (x.glowing ? "glow" : ""));   // (if the server crashes now, he isn't a king for ever)
             }
             if (!x.king.getNPC().isSpawned()) continue;
             Looks.dress(x.king);
@@ -385,6 +387,8 @@ final class BattleManager {
         }
     }
 
+    boolean king(LifeTrait t) { return now != null && (now.side[0].king == t || now.side[1].king == t); }
+
     private void uncrown(Battle b) {
         for (Side x : b.side) {
             if (x.king == null) continue;
@@ -392,6 +396,7 @@ final class BattleManager {
             if (x.lent) x.king.setOpt("health", null);
             if (x.glowing) Looks.glow(x.king, null);
             x.lent = x.glowing = false;
+            x.king.setOpt("lent", null);
             Looks.dress(x.king);
             x.king = null;
         }

@@ -213,6 +213,11 @@ public class LifeTrait extends Trait {
         NPCLifePlugin.later(8, () -> Looks.dress(this));
         if (NPCLifePlugin.get().getConfig().getBoolean("clean-screen", false)) Looks.tag(this, "off");
         Poses.again(this);
+        if (opt("lent") != null && (NPCLifePlugin.get().battle() == null || !NPCLifePlugin.get().battle().king(this))) {        // was a king when the server crashed
+            if (opt("lent").contains("health")) setOpt("health", null);
+            if (opt("lent").contains("glow")) Looks.glow(this, null);
+            setOpt("lent", null);
+        }
     }
     @Override public void onDespawn() { brain.flight.freeze(); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }
     @Override public void onRemove() { awayAt = -1; brain.mount.riderGone(DespawnReason.REMOVAL); brain.shutdown(); brain.clearSequenceState(); NPCLifePlugin.get().brains().unregister(this); }

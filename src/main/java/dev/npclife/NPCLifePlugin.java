@@ -166,7 +166,7 @@ public final class NPCLifePlugin extends JavaPlugin implements Listener {
         brains.start();
         patrol.start();
         show.start();
-        if (getConfig().getBoolean("hearts", false)) Looks.hearts(true);
+        Looks.hearts(getConfig().getBoolean("hearts", false));                     // (off: also takes away what a crash has left on the scoreboard)
         // Existing NPCs: attach the trait once Citizens has loaded them (and again later as a safety net).
         getServer().getScheduler().runTaskLater(this, this::attachAll, 40L);
         getServer().getScheduler().runTaskLater(this, this::attachAll, 400L);
