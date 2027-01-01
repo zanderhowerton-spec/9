@@ -6,7 +6,7 @@ to NPCs and a single scheduler that drives per-NPC "brains".
 ## Build
 Requires JDK 21 and Maven.
 
-    mvn package            # -> target/NPCLife-0.9.31.jar
+    mvn package            # -> target/NPCLife-0.10.0.jar
 
 No local JDK? Push this folder to a GitHub repo; the included workflow
 (.github/workflows/build.yml) builds the jar and attaches it as a downloadable artifact.
@@ -15,7 +15,7 @@ If Maven can't resolve Citizens, open https://maven.citizensnpcs.co/repo/net/cit
 and set `<citizens.version>` in pom.xml to a version that exists there.
 
 ## Install
-1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.9.31.jar in `plugins/`.
+1. Install Citizens (a build supporting 1.21.11) and put NPCLife-0.10.0.jar in `plugins/`.
 2. Restart. Look for `NPCLife enabled. Head control: ...` in the console.
 
 ## 60-second test
@@ -54,6 +54,19 @@ seconds, default 0.6-1.8 s). Each roll is independent, so timing is never period
 * Wander boundary: targets are clamped inside the radius, checked again every second; an NPC that ends up outside
   is walked back (teleported to the centre after 15 s if it cannot). `max-wander-radius` (default 100) is a hard cap.
   Don't also enable Citizens' own Wander on the same NPC; NPCLife's WALK action replaces it.
+
+## New in 0.10.0 - the elytra soldiers, overhauled
+- **Guard duty in the air:** `/npcx army patrol` - elytra soldiers fly their rounds over an area: along the edge, now and then right across, some in pairs, each at his own height, looking about and down. One of them comes down on a tower, a roof or a hilltop from time to time, walks to the edge, looks round and jumps off again. Whoever sees an enemy blows a goat horn, the nearest ones go for him (3 per enemy), the rest stay on watch; afterwards they all go back on duty. `radius=60 height=25 attack=no rest=no pairs=yes|no`, `patrol stop`, `patrol info`. Soldiers without an elytra walk their round. They're still at it after a restart, and when they're brought back with `respawn`.
+- **New ways to attack from the air** (`/npcx army airstyle mix|land|pass|mace|bow`, mix = everyone by his kit and mood): down beside the enemy; low and fast past him with sword or spear, up, round and again; out of the sky with a mace (wings folded at the last moment); or circling above him with the bow. In a fight on the ground some of them fly up again for another attack.
+- **Dogfights:** `/npcx army dogfight <enemy> [seconds=60]` - the elytra soldiers of both sides hunt each other in the air with bows and swords, break away when someone is on their tail, and sometimes tumble when they're hit.
+- **Air raids:** `/npcx army airraid <enemy> with=tnt|wind|potions|arrows|fireworks runs=2` - in formation over the enemy. No block damage unless you say `blocks=yes`, and never against their own side.
+- **Formations:** `/npcx army fly v|arrow|line|diamond|heart|star|...` round and round an area; `/npcx army flyby` over your head (`from=front|behind|left|right`, `passes=3`); `/npcx army flyby text=GG` writes a word across the sky.
+- **Escort:** `/npcx army escort [player]` - a ring over your head while you walk, a V at your wings when you fly (elytra or creative). Whoever attacks you gets some of them on his head.
+- **Air show:** `/npcx army airshow` - V, wheel, helix, two lines through each other, heart, tornado, a burst with fireworks, and at the end they land in a line in front of you and bow. Single figures: `/npcx army airshow heart tornado`.
+- **Smoke trails:** `/npcx army trail team|rainbow|red|..|off`.
+- They lean into turns, pull up before they touch the ground, dive much faster, jump off towers and cliffs instead of burning a rocket, and go down on one knee after a hard landing.
+- Teams have a colour now (the one in their name, or one nobody else has).
+- Soldiers who have a mace and nothing else fight with it.
 
 ## New in 0.9.31
 - **How often they go for a head web:** `/npcx army headweb 0-100` (percent; `off` = never, `100` = every time they can, whatever their skill), `headweb` shows it.

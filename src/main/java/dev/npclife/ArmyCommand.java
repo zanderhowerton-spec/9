@@ -107,6 +107,15 @@ final class ArmyCommand {
                 "army lineup [here|<x y z>] [size=<soldiers>] [width=<side by side>] [rows=<n>] [spacing=2] [gap=2.5] [face=front|me|<enemy>] [team=..|army=..|all] | lineup width|size|rows|spacing|gap|face <value> | lineup info|stop   <gray>- they stand in ranks and wait for the attack</gray>",
                 "army attack [enemyTeam|enemyArmy|player] [team=..|army=..|all]   <gray>- line-ups charge rank by rank, vultures come down on them</gray>",
                 "army vultures <enemyTeam|enemyArmy|player> [radius=18] [height=25] [team=..|army=..|all] | army vultures stop   <gray>- elytra soldiers circle over them until you say attack</gray>",
+                "army patrol [here|<x y z>|<player>] [radius=60] [height=25] [attack=yes|no] [rest=yes|no] [pairs=auto|yes|no] [team=..|army=..|all] | army patrol stop | info   <gray>- guard duty: elytra soldiers fly their rounds over an area (the others walk), go for enemies who come in, and are still at it after a restart</gray>",
+                "army fly <v|arrow|line|diamond|heart|star|...> [radius=50] [height=28] [spacing=3.2] [trail=..] [team=..|army=..|all]   <gray>- round and round in formation</gray>",
+                "army flyby [v|arrow|line|diamond|heart|...] [text=GG] [from=front|behind|left|right] [height=18] [passes=1] [trail=..] [team=..|army=..|all] | army flyby stop   <gray>- in formation over your head, or a word across the sky</gray>",
+                "army escort [me|<player>|<npcId>] [v|arrow|line|...] [trail=..] [team=..|army=..|all] | army escort stop   <gray>- bodyguards: over your head when you walk, at your wings when you fly</gray>",
+                "army airshow [v] [wheel] [helix] [cross] [heart] [star] [tornado] [burst] [halo] [trail=..] [team=..|army=..|all] | army airshow stop   <gray>- no figures named = the whole show</gray>",
+                "army airraid <enemyTeam|enemyArmy|player> [with=tnt|wind|potions|arrows|fireworks] [runs=2] [blocks=no] [then=home|attack] [team=..|army=..|all] | army airraid stop",
+                "army dogfight <enemyTeam|enemyArmy|player> [seconds=60] [team=..|army=..] | army dogfight stop   <gray>- a battle in the air between elytra soldiers</gray>",
+                "army trail <team|rainbow|red|blue|..|off|default> [team=..|army=..|all]   <gray>- coloured smoke behind elytra soldiers</gray>",
+                "army airstyle <mix|land|pass|mace|bow|default> [team=..|army=..|all]   <gray>- how elytra soldiers attack: down beside them, low and fast past them, a mace from high up, arrows from above</gray>",
                 "army horse on|off [share=50%|count=20] | set | mount | dismount | info   [armor=none|leather|copper|iron|gold|diamond|netherite] [saddle=yes|no] [color=..] [markings=..] [kind=horse|skeleton|zombie|donkey|mule|camel] [speed=10] [jump=2.2] [health=30] [team=..|army=..|all]   <gray>- soldiers on horseback</gray>",
                 "army kit save|apply|list|delete <name> [team]   <gray>- kits come from YOUR inventory (armor, hotbar, offhand, everything)</gray>",
                 "army kit armormix <kit> iron:1-2 [netherite:0-1] | off   <gray>- random armor pieces swapped to another material each time it's put on</gray>",
@@ -1767,9 +1776,31 @@ final class ArmyCommand {
     // ------------------------------------------------------------------ tab completion
     private void groups(List<String> out) { for (String t : pl.teams().names()) out.add("team=" + t); for (String ar : armyNames()) out.add("army=" + ar); }
 
+    /** Suggestions for what flies. */
+    private void tabAir(String[] a, List<String> out) {
+        List<String> foes = new ArrayList<>(pl.teams().names()), smoke = new ArrayList<>(List.of("trail=team", "trail=rainbow", "trail=red", "trail=blue", "trail=white"));
+        foes.addAll(armyNames());
+        for (Player p : Bukkit.getOnlinePlayers()) foes.add(p.getName());
+        boolean first = a.length == 3;
+        switch (a[1].toLowerCase(Locale.ROOT)) {
+            case "patrol", "guard" -> { if (first) { out.addAll(List.of("here", "stop", "info")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); } out.addAll(List.of("radius=60", "height=25", "attack=no", "rest=no", "pairs=yes", "pairs=no", "all")); }
+            case "flyby" -> { if (first) out.add("stop"); out.addAll(Shapes.NAMES); out.addAll(List.of("text=", "from=front", "from=behind", "from=left", "from=right", "height=18", "passes=2", "spacing=3.2", "speed=1.15", "all")); out.addAll(smoke); }
+            case "escort" -> { if (first) { out.addAll(List.of("me", "stop")); for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName()); } out.addAll(Shapes.NAMES); out.addAll(List.of("spacing=3.6", "height=11", "all")); out.addAll(smoke); }
+            case "airshow" -> { if (first) out.add("stop"); out.addAll(AirShow.FIGURES); out.addAll(List.of("height=26", "distance=42", "trail=show", "all")); out.addAll(smoke); }
+            case "airraid" -> { if (first) { out.add("stop"); out.addAll(foes); } else { for (String l : SquadManager.LOADS) out.add("with=" + l); out.addAll(List.of("runs=2", "height=18", "blocks=yes", "then=attack", "all")); out.addAll(smoke); } }
+            case "dogfight" -> { if (first) { out.add("stop"); out.addAll(foes); } else out.add("seconds=60"); }
+            case "trail", "smoke" -> { if (first) { out.addAll(List.of("off", "team", "rainbow", "default")); out.addAll(Paint.names()); } out.add("all"); }
+            case "airstyle" -> { if (first) { out.addAll(AirStrike.STYLES); out.add("default"); } out.add("all"); }
+            case "fly" -> { if (first) { out.addAll(Shapes.NAMES); out.remove("circle"); out.add("circle"); } else if (Shapes.parse(a[2]) != null && !a[2].equalsIgnoreCase("circle")) { out.addAll(List.of("radius=50", "height=28", "spacing=3.2", "speed=1.0")); out.addAll(smoke); } }
+            default -> { return; }
+        }
+        groups(out);
+    }
+
     List<String> tab(String[] a) {
         List<String> out = new ArrayList<>();
-        if (a.length == 2) out.addAll(List.of("spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
+        if (a.length >= 3) tabAir(a, out);
+        if (a.length == 2) out.addAll(List.of("patrol", "flyby", "escort", "airshow", "airraid", "dogfight", "trail", "airstyle", "spawn", "respawn", "remove", "select", "list", "kit", "vulnerable", "names", "skill", "route", "march", "speech", "charge", "spread", "leader", "surround", "follow", "retreat", "leavechance", "save", "load", "saves", "deletesave", "wander", "nodeaggro", "tp", "info", "refresh", "type", "fly", "lineup", "attack", "vultures", "horse", "headweb", "deathchamber", "torturechamber"));
         else if (a.length == 3) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "march" -> { out.addAll(pl.march().routeNames()); out.addAll(List.of("here", "stop", "pause", "resume", "status", "formations")); }

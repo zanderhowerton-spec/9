@@ -110,7 +110,7 @@ final class PatrolManager {
         Location c;
         Player named = a.length > 2 && !sub.equals("here") ? Bukkit.getPlayerExact(a[2]) : null;
         List<LifeTrait> ts = army.orLed(s, a, opt);
-        ts.removeIf(t -> !t.getNPC().isSpawned());
+        ts.removeIf(t -> !t.getNPC().isSpawned() || !(t.getNPC().getEntity() instanceof Player));
         if (ts.isEmpty()) { LifeCommand.err(s, "Nobody to put on guard (select soldiers, or add team=<name> / army=<name> / all)."); return; }
         if (a.length >= 5 && num(a[2]) && num(a[3]) && num(a[4]))
             c = new Location(s instanceof Player p ? p.getWorld() : ts.get(0).getNPC().getEntity().getWorld(), Double.parseDouble(a[2]), Double.parseDouble(a[3]), Double.parseDouble(a[4]));
@@ -162,7 +162,7 @@ final class PatrolManager {
     private void enlist() {
         for (LifeTrait t : plugin.brains().all()) {
             String key = t.opt("duty");
-            if (key == null || !t.getNPC().isSpawned()) continue;
+            if (key == null || !t.getNPC().isSpawned() || !(t.getNPC().getEntity() instanceof Player)) continue;
             Area a = areas.get(key);
             if (a == null) {
                 a = parse(key);

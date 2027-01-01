@@ -140,6 +140,30 @@ elytra:
   wander-flight-chance: 0.1   # wandering: chance that a walk becomes a lap in the air
   endless-rockets: true       # false = they only have the 64 rockets they start with
   particles: true             # rocket sparks that can be seen from far away
+  attack-style: mix           # how they attack from the air: mix, land (down beside the enemy), pass (low and fast past him), mace (a dive with the mace), bow (arrows from above). /npcx army airstyle
+  up-again: 0.65              # in a fight on the ground: share of them that fly up again every now and then for another attack. 0 = nobody
+  dive-speed: 2.3             # top speed of a dive, blocks per tick
+  tumble-chance: 0.3          # hit in the air: chance that it loses control for a moment and spins down
+  trail: "off"                # coloured smoke behind them: off, team, rainbow or a colour. /npcx army trail
+  trail-size: 2.4             # how thick it is (thicker = it also hangs in the air longer)
+  patrol-speed: 0.95          # on guard duty they're in no hurry
+
+# ---- guard duty (/npcx army patrol) ----
+patrol:
+  radius: 60                  # how far out they go (radius= overrides)
+  height: 25                  # about how high they fly (height= overrides)
+  sight: 55                   # how far a guard can see an enemy
+  per-enemy: 3                # this many guards go for each enemy who comes in, the others stay on watch
+  leash: 50                   # they follow an enemy this many blocks out of their area, then they turn back. 0 = as far as it takes
+  horn: true                  # the one who spots an enemy blows a goat horn ...
+  horn-seconds: 25            # ... at most this often
+  message: true               # ... and whoever put them on guard gets a message
+
+# ---- flying together (/npcx army flyby, escort, airshow, airraid, fly <formation>) ----
+squadron:
+  spacing: 3.2                # blocks between neighbours (spacing= overrides)
+  escort-defends: true        # whoever attacks the one they escort gets some of them on his head ...
+  escort-defenders: 4         # ... this many
 
 # ---- line-up (/npcx army lineup) and the attack (/npcx army attack) ----
 # Change these for one line-up in game: /npcx army lineup width 20, size 60, rows 3, spacing 2.5, gap 3

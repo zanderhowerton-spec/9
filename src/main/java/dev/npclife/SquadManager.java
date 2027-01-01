@@ -703,7 +703,7 @@ final class SquadManager {
     /** Once he's dealt with, they fall in again. */
     private void back(Squad q, LifeTrait t, long began) {
         NPCLifePlugin.later(40, () -> {
-            if (!squads.contains(q) || !t.getNPC().isSpawned() || has(t) || plugin.patrol().has(t) || plugin.lineup().has(t) || plugin.vultures().has(t)) return;
+            if (!squads.contains(q) || !t.getNPC().isSpawned() || t.brain().scripted) return;   // (it has other orders by now)
             if ((t.brain().combat().engaged() || t.brain().flight.chase != null) && now() - began < 20 * 90) { back(q, t, began); return; }
             Brain b = t.brain();
             b.combat().dropTarget();

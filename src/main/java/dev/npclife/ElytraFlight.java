@@ -1186,7 +1186,13 @@ final class ElytraFlight {
         if (now < scanAt) return;
         if (chase != null) {
             scanAt = now + 5;
-            if (!chase.isValid() || chase.isDead() || chase.getWorld() != p.getWorld()) { strike.stop(); chase = null; stay = false; stayY = Double.NaN; return; }
+            if (!chase.isValid() || chase.isDead() || chase.getWorld() != p.getWorld()) {
+                strike.stop(); chase = null; stay = false; stayY = Double.NaN;
+                if (hunting) { stay = true; stayY = at.getY(); return; }
+                Entity next = b.trait().combatOn() && !b.combat().suppressed && phase == Phase.CRUISE && !resting && !landing ? b.combat().foeFor(p, cfg("patrol-attack-range", 60)) : null;
+                if (next != null) { log("ELYTRA: that one's down, now " + next.getName()); go(next.getLocation(), next, false, Double.NaN); }
+                return;
+            }
             Location c = chase.getLocation();
             boolean up = chase instanceof LivingEntity le && le.isGliding();         // it's flying too: stays on its tail until it lands
             track(c);
