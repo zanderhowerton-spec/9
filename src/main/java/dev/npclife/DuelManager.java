@@ -46,7 +46,7 @@ final class DuelManager {
         int count, left;
         Stage stage = Stage.PLACE;
         long since;
-        boolean then;
+        boolean then, quiet;                                                         // quiet: nothing on the screen
         double length;                                                               // about how long it may take (seconds)
         String[] group = new String[2];
         LineupManager.Line line;
@@ -63,17 +63,18 @@ final class DuelManager {
     private static LifeTrait trait(Entity e) { NPC n = CitizensAPI.getNPCRegistry().getNPC(e); return n != null && n.hasTrait(LifeTrait.class) ? n.getOrAddTrait(LifeTrait.class) : null; }
     private static String plain(Entity e) { return org.bukkit.ChatColor.stripColor(e.getName()); }
 
-    static final String USAGE = "/npcx duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [length=60] [then=battle]   |   duel stop";
+    static final String USAGE = "/npcx duel <team|army|player|npcId> <team|army|player|npcId> [ring=yes|no] [countdown=3] [length=60] [show=yes|no] [then=battle]   |   duel stop";
 
     void command(CommandSender s, String[] a, ArmyCommand army) {
         if (a.length == 2 && List.of("stop", "off", "end").contains(a[1].toLowerCase(Locale.ROOT))) { int n = duels.size(); for (Duel d : new ArrayList<>(duels)) end(d); LifeCommand.say(s, n > 0 ? "The duel is called off." : "There's no duel going on."); return; }
         if (a.length < 3 || a[1].contains("=") || a[2].contains("=")) { LifeCommand.err(s, USAGE); return; }
         Map<String, String> opt = ArmyCommand.options(a, 3);
-        for (String k : opt.keySet()) if (!List.of("ring", "countdown", "then", "length").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
+        for (String k : opt.keySet()) if (!List.of("ring", "countdown", "then", "length", "show").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
         Duel d = new Duel();
         d.starter = s instanceof Player p ? p.getUniqueId() : null;
         try { d.count = d.left = (int) Math.max(0, Math.min(30, Double.parseDouble(opt.getOrDefault("countdown", "3")))); d.length = opt.containsKey("length") ? Math.max(0, Math.min(3600, Double.parseDouble(opt.get("length")))) : plugin.getConfig().getDouble("duel.length", 60); } catch (NumberFormatException ex) { LifeCommand.err(s, "countdown= and length= must be numbers."); return; }
         d.then = opt.getOrDefault("then", "").equalsIgnoreCase("battle");
+        d.quiet = List.of("no", "off", "false").contains(opt.getOrDefault("show", "yes").toLowerCase(Locale.ROOT));
         for (int i = 0; i < 2; i++) {
             String who = a[1 + i];
             Entity e = Bukkit.getPlayerExact(who);
@@ -178,7 +179,7 @@ final class DuelManager {
                 if (d.count - (now - d.since) / 20 > d.left) return;                     // the next number isn't due yet
                 if (d.left <= 0) { go(d, now); return; }
                 title(d, Component.text(d.left, NamedTextColor.RED, TextDecoration.BOLD), d.left == d.count ? Component.text(d.name[0], d.paint[0].text).append(Component.text("  vs  ", NamedTextColor.GRAY)).append(Component.text(d.name[1], d.paint[1].text)) : Component.empty(), 900);
-                for (Player p : near(d)) p.playSound(p.getLocation(), "block.note_block.pling", SoundCategory.MASTER, 1f, 1f);
+                if (!d.quiet) for (Player p : near(d)) p.playSound(p.getLocation(), "block.note_block.pling", SoundCategory.MASTER, 1f, 1f);
                 d.left--;
             }
             case FIGHT -> {
@@ -244,5 +245,5 @@ final class DuelManager {
     boolean has(LifeTrait t) { for (Duel d : duels) if (d.who[0] == t || d.who[1] == t) return true; return false; }
 
     private List<Player> near(Duel d) { List<Player> o = new ArrayList<>(); for (Player p : d.world.getPlayers()) if (!Combat.isNpc(p) && p.getLocation().distance(d.c) < 120) o.add(p); return o; }
-    private void title(Duel d, Component main, Component sub, int stay) { Title t = Title.title(main, sub, Title.Times.times(Duration.ofMillis(50), Duration.ofMillis(stay), Duration.ofMillis(400))); for (Player p : near(d)) p.showTitle(t); }
+    private void title(Duel d, Component main, Component sub, int stay) { if (d.quiet) return; Title t = Title.title(main, sub, Title.Times.times(Duration.ofMillis(50), Duration.ofMillis(stay), Duration.ofMillis(400))); for (Player p : near(d)) p.showTitle(t); }
 }

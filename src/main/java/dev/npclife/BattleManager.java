@@ -66,7 +66,7 @@ final class BattleManager {
         long since, began, ended;
         double field;                                                                // whoever gets further away than that from the middle comes back
         double length, force = 1;                                                    // about how long it should take (seconds), and how much harder the hits are to get there
-        boolean madeEnemies, last, decided, kings, close;
+        boolean madeEnemies, last, decided, kings, close, quiet;                      // quiet: nothing on the screen
         final int[] alive = new int[2];                                              // how many are left on each side
         LineupManager.Line[] line = new LineupManager.Line[2];
         final Map<UUID, Score> scores = new LinkedHashMap<>();
@@ -88,7 +88,7 @@ final class BattleManager {
     private static String nice(String s) { return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1); }
 
     // ------------------------------------------------------------------ /npcx battle
-    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [close=yes|no] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
+    static final String USAGE = "/npcx battle start <team|army> <team|army> [countdown=5] [rounds=1] [lineup=yes|no] [width=20] [distance=50] [king=yes] [close=yes|no] [show=yes|no] [length=<about so many seconds>] [time=<at most so many seconds>]   |   battle again | reset | stop | report";
 
     void command(CommandSender s, String[] a, ArmyCommand army) {
         String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
@@ -123,7 +123,7 @@ final class BattleManager {
         if (a.length < 4 || a[2].contains("=") || a[3].contains("=")) { LifeCommand.err(s, USAGE); return; }
         if (now != null) { LifeCommand.err(s, "There's a battle going on already (" + nice(now.side[0].name) + " against " + nice(now.side[1].name) + "). /npcx battle stop"); return; }
         Map<String, String> opt = ArmyCommand.options(a, 4);
-        for (String k : opt.keySet()) if (!List.of("countdown", "rounds", "best", "lineup", "width", "distance", "time", "length", "king", "close").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
+        for (String k : opt.keySet()) if (!List.of("countdown", "rounds", "best", "lineup", "width", "distance", "time", "length", "king", "close", "show").contains(k)) { LifeCommand.err(s, "Unknown setting '" + k + "'. " + USAGE); return; }
         int count, rounds, width;
         double distance, length;
         long limit;
@@ -164,6 +164,7 @@ final class BattleManager {
         if (was != null) plugin.scenes().drop(was.scene);
         b.length = length;
         b.close = opt.containsKey("close") ? List.of("yes", "on", "true").contains(opt.get("close").toLowerCase(Locale.ROOT)) : plugin.getConfig().getBoolean("battle.close", true);
+        b.quiet = List.of("no", "off", "false").contains(opt.getOrDefault("show", "yes").toLowerCase(Locale.ROOT));
         b.kings = List.of("yes", "on", "true").contains(opt.getOrDefault("king", "no").toLowerCase(Locale.ROOT));
         if (b.kings) for (Side x : sd) if (x.soldiers.isEmpty()) { now = null; LifeCommand.err(s, "'" + x.name + "' has no soldier who could be king."); return; }
         now = b; was = null;
@@ -248,7 +249,7 @@ final class BattleManager {
         Score k = by == null ? null : now.scores.get(by);
         String victim = org.bukkit.ChatColor.stripColor(e.getName());
         if (k != null) k.kills++;
-        if (plugin.getConfig().getBoolean("battle.kill-feed", true)) {
+        if (!now.quiet && plugin.getConfig().getBoolean("battle.kill-feed", true)) {
             Component line = k == null ? Component.text(victim, v.paint.text).append(Component.text(" is down", NamedTextColor.GRAY))
                     : Component.text(k.name, k.side.paint.text).append(Component.text("  ⚔  ", NamedTextColor.GRAY)).append(Component.text(victim, v.paint.text));
             for (Player p : watching()) p.sendActionBar(line);
@@ -430,7 +431,8 @@ final class BattleManager {
             for (LifeTrait x : ts) x.brain().combat().dropTarget();
             plugin.show().celebrate(ts, decided ? cfg("celebrate-seconds", 9) : 4, won.paint.color, true);
         }
-        report(b, new ArrayList<>(watching()));
+        Player who = b.starter == null ? null : Bukkit.getPlayer(b.starter);
+        report(b, b.quiet ? (who == null ? List.of() : List.of(who)) : new ArrayList<>(watching()));
         if (decided && b.rounds > 1) won = b.side[0].wins == b.side[1].wins ? null : b.side[b.side[0].wins > b.side[1].wins ? 0 : 1];
     }
 
@@ -473,7 +475,7 @@ final class BattleManager {
 
     // ------------------------------------------------------------------ what you see and hear
     private void bars(Battle b) {
-        if (tick() % 4 > 1) return;
+        if (tick() % 4 > 1 || b.quiet) return;
         Set<UUID> in = new HashSet<>();
         for (Side x : b.side) {
             int n = alive(x).size(), of = Math.max(x.began, n);
@@ -485,11 +487,12 @@ final class BattleManager {
     }
 
     private void title(Component main, Component sub, int in, int stay, int out) {
+        if (now == null || now.quiet) return;
         Title t = Title.title(main, sub, Title.Times.times(Duration.ofMillis(in), Duration.ofMillis(stay), Duration.ofMillis(out)));
         for (Player p : watching()) p.showTitle(t);
     }
 
-    private void sound(Battle b, String key, float pitch) { for (Player p : watching()) p.playSound(p.getLocation(), key, SoundCategory.MASTER, 1f, pitch); }
+    private void sound(Battle b, String key, float pitch) { if (b.quiet) return; for (Player p : watching()) p.playSound(p.getLocation(), key, SoundCategory.MASTER, 1f, pitch); }
 
     private static String clock(long ticks) { long s = ticks / 20; return s / 60 + ":" + (s % 60 < 10 ? "0" : "") + s % 60; }
 

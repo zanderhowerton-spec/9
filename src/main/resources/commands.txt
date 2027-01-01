@@ -449,6 +449,7 @@ battle start/new | both sides line up, a countdown, a horn, and they charge
   - close=yes no | yes = the side that's losing hits harder, so that it stays exciting; no = an honest fight
   - length=0 60 120 180 300 | about how long it should take, in seconds (0 = as long as it takes)
   - time=120 300 600 | over after so many seconds at the latest
+  - show=yes no | no = no titles, bars and names of the killed on the screen, for a clean picture
   - lineup=yes no | do they line up first?
   - width=5 10 20 25 | how many side by side
   - distance=30 50 70 100 | blocks between the two sides
@@ -462,6 +463,7 @@ duel | one against one, the others stand round them and cheer
   - ring=yes no | do the others stand round them?
   - countdown=0 3 5 | seconds before it starts
   - length=0 30 60 120 | about how long it should take, in seconds
+  - show=yes no | no = no titles on the screen, for a clean picture
   - then=battle | afterwards the two sides go for each other
 duel stop | calls it off
 boss | makes the selected NPC a boss: a giant with a health bar at the top of the screen
